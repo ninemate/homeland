@@ -1,0 +1,13 @@
+# pre-commit install   (once, after cloning)
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: local
+    hooks:
+      - id: private-guard
+        name: private guard (rule set kept outside the repository)
+        language: system
+        pass_filenames: false
+        entry: sh -c 'c="$HOME/.config/homeland/gitleaks-private.toml"; [ -f "$c" ] || { echo "missing $c"; exit 1; }; gitleaks git --pre-commit --staged --no-banner --redact --config "$c" .'

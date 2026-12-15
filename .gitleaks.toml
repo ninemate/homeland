@@ -1,0 +1,15 @@
+# Public rules. A private rule set (real names) is applied in CI from a secret and locally
+# from ~/.config/homeland/gitleaks-private.toml; it is never stored in this repository.
+title = "homeland public rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "private-or-cgnat-ipv4"
+description = "RFC 1918 or CGNAT address outside the lab and overlay example ranges"
+regex = '''\b(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b'''
+
+  [[rules.allowlists]]
+  regexTarget = "match"
+  regexes = ['''^10\.255\.\d{1,3}\.\d{1,3}$''', '''^100\.80\.\d{1,3}\.\d{1,3}$''']

@@ -1,0 +1,34 @@
+site_name: HOMELAND
+site_description: A self-hosted, multi-site security platform from open source, documented as measured case studies.
+strict: true
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+  palette:
+    - scheme: default
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - scheme: slate
+      toggle: {icon: material/brightness-4, name: Light mode}
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+nav:
+  - Home: index.md
+  - Case studies:
+      - case-studies/index.md
+      - Network detection an AI agent can safely read: case-studies/network-detection-agentic.md
+  - Decisions:
+      - adr/index.md
+      - adr/0001-publish-synthetic-only.md
+      - adr/0002-deterministic-enforcement-ai-advisory.md
+  - Conventions:
+      - conventions/synthetic-data.md
