@@ -22,12 +22,12 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
 nav:
-  - Home: index.md
+  - Home: README.md
   - Case studies:
-      - case-studies/index.md
+      - case-studies/README.md
       - Network detection an AI agent can safely read: case-studies/network-detection-agentic.md
   - Decisions:
-      - adr/index.md
+      - adr/README.md
       - adr/0001-publish-synthetic-only.md
       - adr/0002-deterministic-enforcement-ai-advisory.md
   - Conventions:
