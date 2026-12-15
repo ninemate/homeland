@@ -11,3 +11,6 @@ Disposable lab for case study 1. Planned components, all open source except the 
   metrics in the case study.
 
 The harness is the only custom code. Nothing here connects to a live system.
+
+The build plan, with component choices, measurement method and the pull requests it splits
+into, is in [PLAN.md](PLAN.md).
