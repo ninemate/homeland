@@ -10,5 +10,5 @@ measured results.
     Nothing here describes a live system. All addresses, names and numbers follow the
     [synthetic data conventions](conventions/synthetic-data.md).
 
-- [Case studies](case-studies/index.md)
-- [Architecture decisions](adr/index.md)
+- [Case studies](case-studies/README.md)
+- [Architecture decisions](adr/README.md)
