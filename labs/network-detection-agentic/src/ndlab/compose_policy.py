@@ -33,6 +33,10 @@ ALLOWED_CAPABILITIES: dict[str, frozenset[str]] = {
     "generator": frozenset({"NET_ADMIN"}),
 }
 
+#: The one service whose network namespace others may share (`network_mode: service:site`):
+#: the protected host, which is on the internal networks only.
+NAMESPACE_OWNER = "site"
+
 #: The traffic generator may sit on this network and no other.
 GENERATOR_SERVICE = "generator"
 GENERATOR_NETWORK = "lab_wan"
@@ -49,6 +53,7 @@ RULES = frozenset(
         "network-mode",
         "published-ports",
         "docker-socket",
+        "volumes-from",
         "capability-not-allowed",
         "capability-wrong-service",
         "default-net-raw",
@@ -152,15 +157,19 @@ def _check_service(name: str, service: dict[str, Any], services: dict[str, Any])
         found.append(Violation("privileged", name, "privileged containers are not allowed"))
 
     # Only two modes keep a service inside the lab's networks: no network at all, or the
-    # namespace of another lab service. "host" reaches the machine running Docker, and
-    # "bridge" or "container:" would put the service on a network this policy never sees.
-    if network_mode not in (None, "none") and not _shares_lab_namespace(network_mode, services):
+    # namespace of the site. "host" reaches the machine running Docker, and "bridge" or
+    # "container:" would put the service on a network this policy never sees. Sharing with
+    # any other service is refused as well: the rules below read a service's own networks,
+    # so a namespace borrowed from a member of lab_llm would be a route out they cannot see.
+    if network_mode not in (None, "none") and not _shares_site_namespace(
+        name, network_mode, services
+    ):
         found.append(
             Violation(
                 "network-mode",
                 name,
                 f"network_mode {network_mode!r} is not allowed; use networks, 'none' or "
-                "'service:<a service of this file>'",
+                f"'service:{NAMESPACE_OWNER}'",
             )
         )
 
@@ -176,6 +185,17 @@ def _check_service(name: str, service: dict[str, Any], services: dict[str, Any])
                     f"mount of {volume.get('source')!r} exposes the container runtime socket",
                 )
             )
+
+    # Compose keeps volumes_from as its own key, so the mounts it brings in would not show
+    # up under "volumes", where the rules look.
+    if service.get("volumes_from"):
+        found.append(
+            Violation(
+                "volumes-from",
+                name,
+                "volumes_from is not allowed; list each mount under volumes",
+            )
+        )
 
     found += _check_capabilities(name, service)
 
@@ -227,9 +247,12 @@ def _check_service(name: str, service: dict[str, Any], services: dict[str, Any])
     return found
 
 
-def _shares_lab_namespace(network_mode: str, services: dict[str, Any]) -> bool:
-    prefix, _, target = network_mode.partition(":")
-    return prefix == "service" and target in services
+def _shares_site_namespace(name: str, network_mode: str, services: dict[str, Any]) -> bool:
+    return (
+        network_mode == f"service:{NAMESPACE_OWNER}"
+        and name != NAMESPACE_OWNER
+        and NAMESPACE_OWNER in services
+    )
 
 
 def _exposes_container_runtime(volume: dict[str, Any]) -> bool:

@@ -82,7 +82,9 @@ if [[ $routes == "$EXPECTED_ROUTES" ]]; then
 else
     fail "generator routes are '${routes}', expected '${EXPECTED_ROUTES}'"
 fi
-if [[ -z $(in_generator ip -6 route show default) ]]; then
+# Assigned first, so that a failing command stops the script instead of reading as "none".
+ipv6_default=$(in_generator ip -6 route show default)
+if [[ -z $ipv6_default ]]; then
     pass "generator has no IPv6 default route"
 else
     fail "generator has an IPv6 default route"

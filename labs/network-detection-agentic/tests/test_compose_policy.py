@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -133,6 +134,24 @@ FORBIDDEN: list[tuple[str, Callable[[Model], None], str, str]] = [
         _set("services.web.network_mode", "service:missing"),
         "network-mode",
         "web",
+    ),
+    (
+        "namespace of a member of the egress network",
+        _set("services.web.network_mode", "service:agent-designed"),
+        "network-mode",
+        "web",
+    ),
+    (
+        "namespace of a lab service other than the site",
+        _set("services.agent-naive.network_mode", "service:generator"),
+        "network-mode",
+        "agent-naive",
+    ),
+    (
+        "the site pointing at its own namespace",
+        _set("services.site.network_mode", "service:site"),
+        "network-mode",
+        "site",
     ),
     (
         "published port",
@@ -262,6 +281,18 @@ FORBIDDEN: list[tuple[str, Callable[[Model], None], str, str]] = [
         "agent-designed",
     ),
     (
+        "designed agent takes the logs volume through volumes_from",
+        _set("services.agent-designed.volumes_from", ["web"]),
+        "volumes-from",
+        "agent-designed",
+    ),
+    (
+        "volumes_from on any other service",
+        _set("services.agent-naive.volumes_from", ["web:ro"]),
+        "volumes-from",
+        "agent-naive",
+    ),
+    (
         "designed agent joins lab_mgmt",
         _set("services.agent-designed.networks", {"lab_llm": None, "lab_mgmt": None}),
         "designed-agent-mgmt",
@@ -295,14 +326,23 @@ def test_every_rule_has_a_failing_fixture() -> None:
 
 
 def resolved_model(*files: Path, profiles: tuple[str, ...] = ("*",)) -> Model:
-    """Ask Compose for the resolved model of the given files, as the stack would start."""
-    command = ["docker", "compose"]
+    """Ask Compose for the resolved model of the given files and profiles, and nothing else.
+
+    The caller's COMPOSE_* variables (COMPOSE_PROFILES, COMPOSE_FILE) and a local `.env`
+    are kept out, so the result depends only on the committed files.
+    """
+    environment = {
+        key: value for key, value in os.environ.items() if not key.startswith("COMPOSE_")
+    }
+    command = ["docker", "compose", "--env-file", os.devnull]
     for file in files:
         command += ["--file", str(file)]
     for profile in profiles:
         command += ["--profile", profile]
     command += ["config", "--format", "json"]
-    result = subprocess.run(command, cwd=LAB_DIR, capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        command, cwd=LAB_DIR, env=environment, capture_output=True, text=True, check=False
+    )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
