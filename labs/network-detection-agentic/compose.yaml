@@ -1,0 +1,94 @@
+# Lab for case study 1, step 1 of PLAN.md: the three networks and two placeholder services.
+#
+# Guardrails (enforced by tests/test_compose_policy.py, see PLAN.md sections 7 and 8):
+# no privileged containers, no host networking, no published ports, no Docker socket,
+# every network internal except lab_llm, every subnet inside 10.255.0.0/16.
+#
+#   docker compose up --build --wait     start
+#   scripts/check.sh                     start, check reachability and isolation, tear down
+#   docker compose down --volumes        tear down
+
+name: ndlab
+
+x-internet:
+  # The lab's "internet": documentation ranges that exist only inside the lab.
+  # 203.0.113.0/24 attackers, 192.0.2.0/24 benign clients, 198.51.100.0/24 the site's
+  # critical dependencies (198.51.100.53 is its resolver).
+  ranges: &internet_ranges "203.0.113.0/24 192.0.2.0/24 198.51.100.0/24"
+  # One address per range is enough to prove the routing model; step 4 adds the rest.
+  addresses: &internet_addresses "203.0.113.10/24 192.0.2.10/24 198.51.100.53/24"
+
+x-hardening: &hardening
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  # The protected host. Placeholder: routes the "internet" ranges to the generator and
+  # answers HTTP on its lab_wan address. Later steps add nftables, nginx and the sensors.
+  site:
+    <<: *hardening
+    build: ./site
+    cap_add: [NET_ADMIN] # ip route
+    sysctls:
+      net.ipv4.ip_forward: 0 # the site never forwards between lab_wan and lab_mgmt
+    environment:
+      LAB_WAN_ADDRESS: 10.255.10.2
+      LAB_INTERNET_RANGES: *internet_ranges
+      LAB_INTERNET_NEXT_HOP: 10.255.10.20
+    networks:
+      lab_wan:
+        ipv4_address: 10.255.10.2
+      lab_mgmt:
+        ipv4_address: 10.255.20.2
+    healthcheck:
+      test: ["CMD", "busybox", "wget", "-q", "-O", "/dev/null", "http://10.255.10.2/"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  # The simulated outside. Placeholder: holds the "internet" identities on a dummy
+  # interface. Step 4 adds nmap, scapy, tcpreplay and the scenario runner.
+  generator:
+    <<: *hardening
+    build: ./generator
+    cap_add: [NET_ADMIN] # ip link, ip addr
+    environment:
+      LAB_INTERNET_ADDRESSES: *internet_addresses
+    networks:
+      lab_wan:
+        ipv4_address: 10.255.10.20
+    healthcheck:
+      test: ["CMD-SHELL", "ip -4 -o addr show dev inet0 | grep -q inet"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+networks:
+  # The simulated outside; all attack traffic stays here. "isolated" removes the bridge's
+  # host-side address, so the Docker host is not reachable from this network either.
+  lab_wan:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: 10.255.10.0/24
+
+  # Local API, log collection and agent tools (later steps).
+  lab_mgmt:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: 10.255.20.0/24
+
+  # Outbound HTTPS to a hosted model API: the only network with a route out. No service
+  # joins it yet, so Compose never creates it. The policy test already requires any future
+  # member to be an agent service declared under the "live-model" profile.
+  lab_llm:
+    internal: false
+    ipam:
+      config:
+        - subnet: 10.255.30.0/24

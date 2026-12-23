@@ -1,0 +1,23 @@
+[project]
+name = "ndlab"
+version = "0.0.0"
+description = "Glue code and measurement harness for the network detection lab (case study 1)."
+requires-python = ">=3.14"
+dependencies = []
+
+# Development tools are pinned with hashes in requirements-dev.txt, generated from
+# requirements-dev.in:
+#   pip-compile --generate-hashes --strip-extras --output-file requirements-dev.txt requirements-dev.in
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]

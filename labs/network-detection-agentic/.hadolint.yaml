@@ -1,0 +1,6 @@
+# DL3008 asks for pinned apt package versions. The base image is pinned by digest, but the
+# Debian archive drops superseded versions, so a pinned version stops building after the next
+# point release. The lab records installed package versions in each run's metadata instead
+# (PLAN.md, section 3).
+ignored:
+  - DL3008
