@@ -75,3 +75,93 @@ jobs:
     steps:
       - id: pages
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Decides whether the lab jobs have anything to check. The path filter lives here and not
+  # in "on.pull_request.paths" because this workflow also carries guard and docs, which run
+  # on every change; a job skipped by "if" still reports to the pull request as skipped, so
+  # the lab jobs can be made required checks without blocking changes that never touch the lab.
+  lab-changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      lab: ${{ steps.filter.outputs.lab }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        name: Did the lab or this workflow change?
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          lab=true
+          # On a pull request HEAD is the merge into the base branch, so HEAD^1 is the base.
+          # Anything else (a push to main, or no merge commit to compare with) runs the lab jobs.
+          if [ "$EVENT" = "pull_request" ] && git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+            if git diff --quiet HEAD^1 HEAD -- labs/network-detection-agentic .github/workflows/ci.yml; then
+              lab=false
+            fi
+          fi
+          echo "lab=$lab" >> "$GITHUB_OUTPUT"
+
+  lab-static:
+    runs-on: ubuntu-24.04
+    needs: [guard, lab-changes]
+    if: needs.lab-changes.outputs.lab == 'true'
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: labs/network-detection-agentic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install shellcheck and hadolint (pinned, checksum-verified)
+        env:
+          SHELLCHECK_VERSION: "0.12.0"
+          SHELLCHECK_SHA256: "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
+          HADOLINT_VERSION: "2.17.0"
+          HADOLINT_SHA256: "f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3"
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o sc.tar.xz "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  sc.tar.xz" | sha256sum -c -
+          tar xJf sc.tar.xz --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          curl -sSfL -o hadolint "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64"
+          echo "${HADOLINT_SHA256}  hadolint" | sha256sum -c -
+          chmod +x hadolint
+          sudo mv shellcheck hadolint /usr/local/bin/ && rm sc.tar.xz
+      - name: Install Python tools (pinned with hashes)
+        run: pip install --require-hashes -r requirements-dev.txt
+      - name: ruff
+        run: |
+          ruff format --check .
+          ruff check .
+      - name: docker compose config, all profiles
+        run: docker compose --profile '*' config --quiet
+      - name: pytest, policy test included
+        run: pytest
+      - name: shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+      - name: hadolint
+        run: git ls-files -z '*Dockerfile' | xargs -0 hadolint --config .hadolint.yaml
+
+  # Builds the two placeholder images, starts the stack and proves the generator reaches the
+  # site and nothing else. Step 11 of the lab plan folds this into lab-smoke.
+  lab-reachability:
+    runs-on: ubuntu-24.04
+    needs: [guard, lab-changes]
+    if: needs.lab-changes.outputs.lab == 'true'
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Docker versions
+        run: docker version && docker compose version
+      - name: Start, check reachability and isolation, tear down
+        run: labs/network-detection-agentic/scripts/check.sh

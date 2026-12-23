@@ -8,3 +8,19 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # Lab for case study 1: images in the Compose file, base images in the Dockerfiles, and
+  # the hashed Python requirements.
+  - package-ecosystem: docker-compose
+    directory: /labs/network-detection-agentic
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directories:
+      - /labs/network-detection-agentic/site
+      - /labs/network-detection-agentic/generator
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /labs/network-detection-agentic
+    schedule:
+      interval: weekly
