@@ -1,0 +1,11 @@
+# Addresses the site depends on and must never ban (PLAN.md, sections 2 and 4).
+# One address or prefix per line; "#" starts a comment. Loaded once, when the site starts,
+# into the constant sets "allowlist" and "allowlist6" of the edge ruleset. Nothing in the lab
+# writes this file or those sets.
+
+198.51.100.53       # the site's resolver
+198.51.100.123      # the site's time source
+
+# The same two dependencies on IPv6.
+2001:db8:5100::53
+2001:db8:5100::123

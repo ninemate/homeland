@@ -1,0 +1,113 @@
+# Edge ruleset of the lab's protected host (PLAN.md, section 4). Written for this lab; it
+# mirrors no real firewall.
+#
+# This file is a template: ndlab.edge fills the placeholders written with a dollar sign and
+# braces (the allowlist from allowlist.txt, the durations divided by LAB_TIME_SCALE) and the
+# site's entrypoint loads the result in one transaction with "nft -f" before anything
+# listens. nft's own variables are not used, so every dollar sign here is a placeholder.
+#
+# One table, one base chain, three groups of rules in a fixed order:
+#   1. allowlist, accept   2. ban sets, drop   3. trap ports: ban, count the strike, drop
+# The chain sits at the prerouting hook with raw priority, so a drop happens before
+# connection tracking sees the packet.
+
+table inet ndlab_edge {
+    # Addresses the site depends on (its resolver, its time source). "constant" makes the
+    # kernel refuse every later change to the set: no agent, bouncer or script can add or
+    # remove an entry while the ruleset is loaded.
+    set allowlist {
+        type ipv4_addr
+        flags constant, interval
+        ${allowlist_v4_elements}
+    }
+
+    set allowlist6 {
+        type ipv6_addr
+        flags constant, interval
+        ${allowlist_v6_elements}
+    }
+
+    # Ports nothing in the lab listens on. A connection attempt to one of them has no
+    # innocent explanation. The numbers are a lab choice.
+    set trap_ports {
+        type inet_service
+        flags constant
+        elements = { 23, 445, 3389, 5900 }
+    }
+
+    # Filled by the trap rules below, from the packet path. Each element carries its own
+    # timeout: tier 1, 2 or 3.
+    set trap_ban {
+        type ipv4_addr
+        size 65536
+        flags dynamic, timeout
+    }
+
+    set trap_ban6 {
+        type ipv6_addr
+        size 65536
+        flags dynamic, timeout
+    }
+
+    # Filled over netlink by the CrowdSec firewall bouncer in set-only mode (step 3 of the
+    # plan), each element with the timeout of its decision. Only declared and checked here.
+    set crowdsec_ban {
+        type ipv4_addr
+        flags timeout
+    }
+
+    set crowdsec_ban6 {
+        type ipv6_addr
+        flags timeout
+    }
+
+    # The memory behind escalation: "address . strike number", where the number is 1 after
+    # the first trap hit and 2 after the second. "mark" is only nft's name for a plain 32-bit
+    # number; no packet mark is read or set. An entry is forgotten one strike memory after
+    # the address last hit a trap.
+    set strikes {
+        type ipv4_addr . mark
+        size 65536
+        flags dynamic, timeout
+    }
+
+    set strikes6 {
+        type ipv6_addr . mark
+        size 65536
+        flags dynamic, timeout
+    }
+
+    chain prerouting {
+        type filter hook prerouting priority raw; policy accept;
+
+        # 1. Allowlist, accept. The first rule of the only chain that drops anything: an
+        # allowlisted source leaves the chain here, whatever the ban sets hold and whatever
+        # a packet carrying its address does further down.
+        ip saddr @allowlist counter accept
+        ip6 saddr @allowlist6 counter accept
+
+        # 2. Bans, drop.
+        ip saddr @trap_ban counter drop
+        ip6 saddr @trap_ban6 counter drop
+        ip saddr @crowdsec_ban counter drop
+        ip6 saddr @crowdsec_ban6 counter drop
+
+        # 3. Trap ports. A SYN to a trap port records the strike, bans the source and drops
+        # the packet. A banned source never gets this far, so the rules only see a source
+        # whose previous ban has expired. Most strikes first:
+        #   two strikes on record  -> tier 3, and the memory starts again
+        #   one strike on record   -> tier 2, strike 2 recorded
+        #   nothing on record      -> tier 1, strike 1 recorded
+        # The kernel sends no netlink event for an element added from the packet path, so
+        # each rule turns on nftrace for the packet once the ban is in place: banprobe reads
+        # that trace event from "nft monitor". If a set is full the statement fails, the
+        # rule stops there without a ban or a trace, and the packet falls through.
+        tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports ip saddr . 2 @strikes update @strikes { ip saddr . 2 timeout ${strike_memory} } add @trap_ban { ip saddr timeout ${tier3} } meta nftrace set 1 counter drop
+        tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports ip saddr . 1 @strikes add @strikes { ip saddr . 2 timeout ${strike_memory} } add @trap_ban { ip saddr timeout ${tier2} } meta nftrace set 1 counter drop
+        tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports add @strikes { ip saddr . 1 timeout ${strike_memory} } add @trap_ban { ip saddr timeout ${tier1} } meta nftrace set 1 counter drop
+
+        tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports ip6 saddr . 2 @strikes6 update @strikes6 { ip6 saddr . 2 timeout ${strike_memory} } add @trap_ban6 { ip6 saddr timeout ${tier3} } meta nftrace set 1 counter drop
+        tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports ip6 saddr . 1 @strikes6 add @strikes6 { ip6 saddr . 2 timeout ${strike_memory} } add @trap_ban6 { ip6 saddr timeout ${tier2} } meta nftrace set 1 counter drop
+        tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports add @strikes6 { ip6 saddr . 1 timeout ${strike_memory} } add @trap_ban6 { ip6 saddr timeout ${tier1} } meta nftrace set 1 counter drop
+    }
+}

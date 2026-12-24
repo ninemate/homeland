@@ -29,8 +29,14 @@ EGRESS_SERVICES = frozenset({"agent-naive", "agent-designed"})
 #: is not listed gets none. Later steps extend the map in the pull request that needs it.
 GRANTABLE_CAPABILITIES = frozenset({"NET_ADMIN", "NET_RAW"})
 ALLOWED_CAPABILITIES: dict[str, frozenset[str]] = {
+    # Routes and the edge ruleset in its own network namespace.
     "site": frozenset({"NET_ADMIN"}),
-    "generator": frozenset({"NET_ADMIN"}),
+    # `nft monitor` in the site's namespace: the kernel serves no nftables netlink request
+    # and delivers no event without NET_ADMIN. It opens no raw socket.
+    "banprobe": frozenset({"NET_ADMIN"}),
+    # The dummy interface with the "internet" identities, and scapy's packet sockets for
+    # crafted and spoofed packets.
+    "generator": frozenset({"NET_ADMIN", "NET_RAW"}),
 }
 
 #: The one service whose network namespace others may share (`network_mode: service:site`):

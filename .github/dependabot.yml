@@ -21,6 +21,8 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: pip
-    directory: /labs/network-detection-agentic
+    directories:
+      - /labs/network-detection-agentic
+      - /labs/network-detection-agentic/generator
     schedule:
       interval: weekly
