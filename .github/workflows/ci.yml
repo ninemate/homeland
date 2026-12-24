@@ -150,8 +150,8 @@ jobs:
       - name: hadolint
         run: git ls-files -z '*Dockerfile' | xargs -0 hadolint --config .hadolint.yaml
 
-  # Builds the two placeholder images, starts the stack and proves the generator reaches the
-  # site and nothing else. Step 11 of the lab plan folds this into lab-smoke.
+  # Builds the images, starts the stack and proves the generator reaches the site and
+  # nothing else. Step 11 of the lab plan folds this into lab-smoke.
   lab-reachability:
     runs-on: ubuntu-24.04
     needs: [guard, lab-changes]
@@ -165,3 +165,21 @@ jobs:
         run: docker version && docker compose version
       - name: Start, check reachability and isolation, tear down
         run: labs/network-detection-agentic/scripts/check.sh
+
+  # Starts the stack at a large time scale and proves the edge ruleset on the runner's own
+  # kernel: a trap hit bans, repeats escalate through the three tiers, spoofed SYNs from an
+  # allowlisted address ban nobody, and banprobe timestamps every ban. About two minutes,
+  # one of them waiting for bans to expire. Step 11 folds this into lab-smoke as well.
+  lab-bans:
+    runs-on: ubuntu-24.04
+    needs: [guard, lab-changes]
+    if: needs.lab-changes.outputs.lab == 'true'
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Docker and kernel versions
+        run: docker version && docker compose version && uname -r
+      - name: Start, check bans and escalation, tear down
+        run: labs/network-detection-agentic/scripts/check-bans.sh
