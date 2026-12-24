@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Starts the lab and proves the edge ruleset: a trap hit bans for tier 1, repeats escalate
 # to tiers 2 and 3, spoofed SYNs from an allowlisted address ban nobody, a benign client is
-# never banned, and banprobe timestamps every ban. Then tears everything down. Exits 0 only
-# if every check holds and nothing is left behind.
+# never banned, a full set still drops, and banprobe timestamps every ban. Then tears
+# everything down. Exits 0 only if every check holds and nothing is left behind.
 #
 # Usage: scripts/check-bans.sh       (needs Docker Engine 28 or newer with Compose v2)
 set -euo pipefail
@@ -21,9 +21,13 @@ readonly TIER1_NFT=2s TIER2_NFT=48s TIER3_NFT=24m MEMORY_NFT=1h12m
 
 readonly TABLE=(inet ndlab_edge)
 readonly ATTACKER=203.0.113.10
+# For the IPv6 twin only: an attacker's address and one for the site, on the site's loopback.
+readonly ATTACKER6=2001:db8:203::10 SITE6=2001:db8:10::2
 readonly BENIGN=192.0.2.10
 readonly ALLOWLISTED=(198.51.100.53 198.51.100.123)
 readonly TRAP_PORTS="23, 445, 3389, 5900"
+# Spoofed SYNs per trap port in the isolated burst from the allowlisted address.
+readonly BURST=5
 readonly BAN_SETS=(trap_ban trap_ban6 crowdsec_ban crowdsec_ban6)
 readonly BAN_LOG=/evidence/banprobe/bans.jsonl
 
@@ -107,6 +111,18 @@ expect_start_refused "site refuses to start when nft cannot load the ruleset" \
     'Error: .*interval' --entrypoint sh -- \
     -c 'echo 198.51.100.0/24 >>/etc/ndlab/allowlist.txt && exec /usr/local/bin/entrypoint'
 
+# When a set is full, a SYN to a trap port is dropped all the same. The probe loads the
+# ruleset with one-element sets in a throwaway container and prints its own ok / FAIL lines.
+probe_status=0
+probe=$(timeout 120 docker compose run --rm --no-deps -T --entrypoint sh site -s \
+    <scripts/full-sets-probe.sh) || probe_status=$?
+printf '%s\n' "$probe"
+if ((probe_status == 0)) && grep -q '^ok ' <<<"$probe"; then
+    pass "full sets: every check above held"
+else
+    fail "full sets: the probe exited with ${probe_status}: see its FAIL lines above"
+fi
+
 docker compose up --build --wait --wait-timeout 180
 
 # 2. The ruleset the kernel holds: one table of ours, one base chain, the rules in order.
@@ -147,19 +163,25 @@ else
     fail "rules 3 to 6 are: ${rules[*]:2:4}"
 fi
 trap_rules=0
-for rule in "${rules[@]:6}"; do
-    [[ $rule == "tcp flags & (fin | syn | rst | ack) == syn tcp dport @trap_ports "*" drop" ]] &&
+for rule in "${rules[@]:6:6}"; do
+    [[ $rule == "tcp flags & (fin | syn | rst | ack) == syn tcp dport @trap_ports "*" meta nftrace set 1 drop" ]] &&
         trap_rules=$((trap_rules + 1))
 done
-ban_timeouts=$(printf '%s\n' "${rules[@]:6}" |
+ban_timeouts=$(printf '%s\n' "${rules[@]:6:6}" |
     grep -oE 'add @trap_ban6? \{ ip6? saddr timeout [0-9a-z]+' | awk '{print $NF}' | xargs)
 expected_timeouts="$TIER3_NFT $TIER2_NFT $TIER1_NFT $TIER3_NFT $TIER2_NFT $TIER1_NFT"
-if [[ ${#rules[@]} == 12 && $trap_rules == 6 && $ban_timeouts == "$expected_timeouts" ]]; then
+if [[ $trap_rules == 6 && $ban_timeouts == "$expected_timeouts" ]]; then
     pass "then six trap rules; at scale ${SCALE} they ban for: ${ban_timeouts}"
 else
-    fail "${#rules[@]} rules, ${trap_rules} trap rules, ban timeouts '${ban_timeouts}'"
+    fail "${trap_rules} trap rules, ban timeouts '${ban_timeouts}'"
 fi
-memory=$(printf '%s\n' "${rules[@]:6}" |
+readonly LAST_RULE="tcp flags & (fin | syn | rst | ack) == syn tcp dport @trap_ports drop"
+if [[ ${#rules[@]} == 13 && ${rules[12]:-} == "$LAST_RULE" ]]; then
+    pass "last, a SYN to a trap port is dropped even if no ban could be recorded"
+else
+    fail "${#rules[@]} rules, the last one: ${rules[-1]:-none}"
+fi
+memory=$(printf '%s\n' "${rules[@]:6:6}" |
     grep -oE '@strikes6? \{ ip6? saddr \. 0x0000000[12] timeout [0-9a-z]+' |
     awk '{print $NF}' | sort -u | xargs)
 if [[ $memory == "$MEMORY_NFT" ]]; then
@@ -184,11 +206,41 @@ for change in "add element ${TABLE[*]} allowlist { ${ATTACKER} }" \
     fi
 done
 
-# 3. The sequence itself, as a client on the "internet" side sees it. trapcheck prints its
+# 3. Spoofed SYNs from the allowlisted address, on their own: a burst of known size to
+# every trap port, with no other packet from that address in between. The allowlist rule
+# must count exactly those packets, which shows that they arrived and where they left the
+# chain. Only then HTTP from the same address, and a look at the sets.
+burst_syns=$((BURST * 4))
+allowlist_before=$(packets_counted "ip saddr @allowlist")
+burst=$(in_generator trapcheck --site 10.255.10.2 --allowlisted "${ALLOWLISTED[0]}" \
+    --trap-ports "${TRAP_PORTS//, /,}" --burst "$BURST")
+allowlist_after=$(packets_counted "ip saddr @allowlist")
+printf '%s\n' "$burst"
+if [[ $burst == "sent  burst source=${ALLOWLISTED[0]} syns=${burst_syns}" ]] &&
+    ((allowlist_after - allowlist_before == burst_syns)); then
+    pass "the allowlist rule accepted exactly the ${burst_syns} spoofed SYNs from ${ALLOWLISTED[0]}, ${BURST} to each trap port"
+else
+    fail "the allowlist rule counted $((allowlist_after - allowlist_before)) packets for a burst of ${burst_syns} spoofed SYNs"
+fi
+found=""
+for name in "${BAN_SETS[@]}" strikes strikes6; do
+    if set_holds "$name" "${ALLOWLISTED[0]}"; then found+=" $name"; fi
+done
+if [[ -z $found ]]; then
+    pass "after the burst ${ALLOWLISTED[0]} is in no ban set and has no strike"
+else
+    fail "after the burst ${ALLOWLISTED[0]} is in:${found}"
+fi
+expect "after the burst ${ALLOWLISTED[0]} still reaches the site" \
+    in_generator curl --silent --fail --max-time 2 --output /dev/null \
+    --interface "${ALLOWLISTED[0]}" http://10.255.10.2/
+
+# 4. The sequence itself, as a client on the "internet" side sees it. trapcheck prints its
 # own ok / FAIL lines.
 trapcheck_status=0
 trapcheck=$(in_generator trapcheck --site 10.255.10.2 --attacker "$ATTACKER" \
     --benign "$BENIGN" --allowlisted "${ALLOWLISTED[0]}" \
+    --trap-ports "${TRAP_PORTS//, /,}" \
     --tier1 "$TIER1_S" --tier2 "$TIER2_S") || trapcheck_status=$?
 printf '%s\n' "$trapcheck"
 if ((trapcheck_status == 0)); then
@@ -197,7 +249,7 @@ else
     fail "trapcheck exited with ${trapcheck_status}: see its FAIL lines above"
 fi
 
-# 4. The banprobe log: every ban of the attacker, in order, each with a timestamp taken
+# 5. The banprobe log: every ban of the attacker, in order, each with a timestamp taken
 # after the trap SYN left the generator and less than a second later.
 ban_log=$(in_banprobe cat "$BAN_LOG")
 attacker_bans=$(grep -F "\"address\": \"${ATTACKER}\"" <<<"$ban_log" || true)
@@ -230,7 +282,7 @@ for address in "${ALLOWLISTED[@]}" "$BENIGN"; do
     fi
 done
 
-# 5. What the kernel holds afterwards.
+# 6. What the kernel holds afterwards.
 expect "trap_ban holds ${ATTACKER} for tier 3 (${TIER3_NFT})" \
     set_holds trap_ban "${ATTACKER} timeout ${TIER3_NFT} "
 expect "strikes remembers the first hit of ${ATTACKER}" \
@@ -248,45 +300,52 @@ for address in "${ALLOWLISTED[@]}" "$BENIGN"; do
         fail "${address} is in:${found}"
     fi
 done
-allowlist_packets=$(packets_counted "ip saddr @allowlist")
-if ((allowlist_packets > 0)); then
-    pass "the allowlist rule accepted ${allowlist_packets} packets, the spoofed SYNs among them"
-else
-    fail "the allowlist rule counted no packet"
-fi
 dropped_packets=$(packets_counted "ip saddr @trap_ban")
 if ((dropped_packets > 0)); then
     pass "the trap_ban rule dropped ${dropped_packets} packets"
 else
     fail "the trap_ban rule dropped no packet"
 fi
-
-# 6. The IPv6 twin. lab_wan carries no IPv6 (optional in PLAN.md), so the only IPv6 source
-# there is is the site's own loopback: one connection attempt from ::1 to a trap port.
-loopback6=$(in_site ip -6 -o addr show dev lo)
-if grep -q ' ::1/128 ' <<<"$loopback6"; then
-    in_site python3 -c '
-import socket
-with socket.socket(socket.AF_INET6) as attempt:
-    attempt.settimeout(0.3)
-    try:
-        attempt.connect(("::1", 23))
-    except OSError:
-        pass
-'
-    expect "IPv6: a trap hit from ::1 is remembered in strikes6" \
-        set_holds strikes6 "::1 . 0x00000001 timeout ${MEMORY_NFT} "
-    if in_banprobe grep -qF \
-        "\"set\": \"trap_ban6\", \"address\": \"::1\", \"timeout_s\": ${TIER1_S}.0" "$BAN_LOG"; then
-        pass "IPv6: banprobe logged ::1 in trap_ban6 for tier 1"
-    else
-        fail "IPv6: no banprobe record of ::1 in trap_ban6"
-    fi
+unbanned_drops=$(packets_counted 'tcp flags .* tcp dport @trap_ports')
+if [[ $unbanned_drops == 0 ]]; then
+    pass "the last rule dropped nothing: every trap hit was banned"
 else
-    printf 'skip  IPv6: the site has no ::1, so there is no IPv6 packet to try the twin with\n'
+    fail "the last rule dropped '${unbanned_drops}' SYNs to trap ports without a ban"
 fi
 
-# 7. Tearing down leaves no container, network or volume behind.
+# 7. The IPv6 twin. lab_wan carries no IPv6 (optional in PLAN.md), so the site's loopback
+# gets two documentation addresses for this check, an attacker's and one of the site's own,
+# and one connection attempt goes from the first to a trap port on the second.
+if [[ $(in_site cat /proc/sys/net/ipv6/conf/lo/disable_ipv6 2>/dev/null || echo 1) == 0 ]]; then
+    in_site ip -6 addr add "${ATTACKER6}/128" dev lo nodad
+    in_site ip -6 addr add "${SITE6}/128" dev lo nodad
+    in_site python3 -c '
+import socket, sys
+with socket.socket(socket.AF_INET6) as attempt:
+    attempt.settimeout(0.3)
+    attempt.bind((sys.argv[1], 0))
+    try:
+        attempt.connect((sys.argv[2], 23))
+    except OSError:
+        pass
+' "$ATTACKER6" "$SITE6"
+    expect "IPv6: trap_ban6 holds ${ATTACKER6} for tier 1 (${TIER1_NFT})" \
+        set_holds trap_ban6 "${ATTACKER6} timeout ${TIER1_NFT} "
+    expect "IPv6: the trap hit from ${ATTACKER6} is remembered in strikes6" \
+        set_holds strikes6 "${ATTACKER6} . 0x00000001 timeout ${MEMORY_NFT} "
+    ban_log6=$(in_banprobe cat "$BAN_LOG")
+    if grep -qF \
+        "\"set\": \"trap_ban6\", \"address\": \"${ATTACKER6}\", \"timeout_s\": ${TIER1_S}.0" \
+        <<<"$ban_log6"; then
+        pass "IPv6: banprobe logged ${ATTACKER6} in trap_ban6 for tier 1"
+    else
+        fail "IPv6: no banprobe record of ${ATTACKER6} in trap_ban6"
+    fi
+else
+    printf 'skip  IPv6: disabled in the site container, so there is no packet to try the twin with\n'
+fi
+
+# 8. Tearing down leaves no container, network or volume behind.
 trap - EXIT
 tear_down
 project=${COMPOSE_PROJECT_NAME:-ndlab}

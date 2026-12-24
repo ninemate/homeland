@@ -12,6 +12,10 @@ Output, one line each:
     FAIL  <what did not>
     sent  hit=<n> source=<address> dport=<port> epoch_ns=<when the trap SYN was sent>
 Exit status 0 only if every check held.
+
+With --burst N it does one thing instead: N spoofed SYNs from the allowlisted address to
+each trap port and nothing else, no HTTP, so the caller can count exactly those packets on
+the site. It prints "sent  burst source=<address> syns=<total>".
 """
 
 from __future__ import annotations
@@ -120,16 +124,33 @@ def main() -> int:
     parser.add_argument("--attacker", default="203.0.113.10")
     parser.add_argument("--benign", default="192.0.2.10")
     parser.add_argument("--allowlisted", default="198.51.100.53")
-    parser.add_argument("--trap-ports", default="23,3389", help="comma-separated")
-    parser.add_argument("--tier1", type=float, required=True, help="tier 1 ban in seconds")
-    parser.add_argument("--tier2", type=float, required=True, help="tier 2 ban in seconds")
+    parser.add_argument("--trap-ports", default="23,445,3389,5900", help="comma-separated")
+    parser.add_argument("--tier1", type=float, help="tier 1 ban in seconds")
+    parser.add_argument("--tier2", type=float, help="tier 2 ban in seconds")
+    parser.add_argument(
+        "--burst",
+        type=int,
+        metavar="N",
+        help="only send N spoofed SYNs from the allowlisted address to each trap port",
+    )
     arguments = parser.parse_args()
+    if arguments.burst is None and (arguments.tier1 is None or arguments.tier2 is None):
+        parser.error("--tier1 and --tier2 are required unless --burst is given")
+    if arguments.burst is not None and arguments.burst < 1:
+        parser.error("--burst takes a positive number")
 
     conf.verb = 0
     lab = Lab(arguments.site, arguments.http_port)
     checks = Checks()
     attacker, benign, allowlisted = arguments.attacker, arguments.benign, arguments.allowlisted
     trap_ports = [int(port) for port in arguments.trap_ports.split(",")]
+
+    if arguments.burst is not None:
+        for port in trap_ports:
+            for _ in range(arguments.burst):
+                lab.syn(allowlisted, port)
+        print(f"sent  burst source={allowlisted} syns={arguments.burst * len(trap_ports)}")
+        return 0
 
     def bystanders(moment: str) -> None:
         """Spoofed SYNs from the allowlisted address to every trap port, then HTTP from it
@@ -143,7 +164,9 @@ def main() -> int:
         )
         checks.expect(lab.reaches_site(benign, PATIENT), f"{benign} reaches the site ({moment})")
 
-    def hit(number: int, port: int) -> float:
+    def hit(number: int) -> float:
+        """Trap hit `number` of the attacker, each on the next trap port in turn."""
+        port = trap_ports[(number - 1) % len(trap_ports)]
         sent_at = lab.syn(attacker, port)
         since = time.monotonic()
         print(f"sent  hit={number} source={attacker} dport={port} epoch_ns={sent_at}")
@@ -159,12 +182,12 @@ def main() -> int:
     bystanders("before the attack")
 
     # First hit: tier 1.
-    since = hit(1, trap_ports[0])
+    since = hit(1)
     banned_for(lab, checks, attacker, since, arguments.tier1)
     bystanders("after tier 1")
 
     # Second hit, after the first ban expired: tier 2. The bystanders carry on meanwhile.
-    since = hit(2, trap_ports[-1])
+    since = hit(2)
     while time.monotonic() < since + arguments.tier2 - EARLY - 6:
         time.sleep(5)
         bystanders(f"{time.monotonic() - since:.0f} s into tier 2")
@@ -172,7 +195,7 @@ def main() -> int:
 
     # Third hit: tier 3, far too long to wait out. It must at least outlast tier 1; the
     # caller reads the real timeout from the kernel.
-    since = hit(3, trap_ports[0])
+    since = hit(3)
     time.sleep(arguments.tier1 + 1)
     checks.expect(
         not lab.reaches_site(attacker),

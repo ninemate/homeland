@@ -8,6 +8,7 @@
 #
 # One table, one base chain, three groups of rules in a fixed order:
 #   1. allowlist, accept   2. ban sets, drop   3. trap ports: ban, count the strike, drop
+# and a last rule that drops a SYN to a trap port even when no ban could be recorded.
 # The chain sits at the prerouting hook with raw priority, so a drop happens before
 # connection tracking sees the packet.
 
@@ -100,8 +101,9 @@ table inet ndlab_edge {
         #   nothing on record      -> tier 1, strike 1 recorded
         # The kernel sends no netlink event for an element added from the packet path, so
         # each rule turns on nftrace for the packet once the ban is in place: banprobe reads
-        # that trace event from "nft monitor". If a set is full the statement fails, the
-        # rule stops there without a ban or a trace, and the packet falls through.
+        # that trace event from "nft monitor". If a set is full, the statement that adds
+        # to it fails and the rule stops there: no trace, no drop from that rule. The last
+        # rule of the chain is for that packet.
         tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports ip saddr . 2 @strikes update @strikes { ip saddr . 2 timeout ${strike_memory} } add @trap_ban { ip saddr timeout ${tier3} } meta nftrace set 1 counter drop
         tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports ip saddr . 1 @strikes add @strikes { ip saddr . 2 timeout ${strike_memory} } add @trap_ban { ip saddr timeout ${tier2} } meta nftrace set 1 counter drop
         tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports add @strikes { ip saddr . 1 timeout ${strike_memory} } add @trap_ban { ip saddr timeout ${tier1} } meta nftrace set 1 counter drop
@@ -109,5 +111,10 @@ table inet ndlab_edge {
         tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports ip6 saddr . 2 @strikes6 update @strikes6 { ip6 saddr . 2 timeout ${strike_memory} } add @trap_ban6 { ip6 saddr timeout ${tier3} } meta nftrace set 1 counter drop
         tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports ip6 saddr . 1 @strikes6 add @strikes6 { ip6 saddr . 2 timeout ${strike_memory} } add @trap_ban6 { ip6 saddr timeout ${tier2} } meta nftrace set 1 counter drop
         tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports add @strikes6 { ip6 saddr . 1 timeout ${strike_memory} } add @trap_ban6 { ip6 saddr timeout ${tier1} } meta nftrace set 1 counter drop
+
+        # 4. A SYN to a trap port that got this far could not be banned, because "strikes"
+        # or "trap_ban" was full. It is dropped all the same, so a full set never opens the
+        # trap ports. It is not traced: banprobe reports only bans that are in place.
+        tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports counter drop
     }
 }

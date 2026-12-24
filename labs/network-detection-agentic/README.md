@@ -34,9 +34,10 @@ Steps 1 and 2 of the plan: the skeleton with its guardrails, and the edge rulese
   sources in the ban sets `trap_ban` and `crowdsec_ban` are dropped; a SYN to a trap port
   (`23`, `445`, `3389`, `5900`: ports nothing in the lab listens on) bans its source and is
   dropped. Bans escalate through the `strikes` set: 1 h for the first hit, 24 h for the
-  second, 30 days from the third on. `crowdsec_ban` is only declared; the bouncer that fills
-  it comes in step 3. The allowlist is a constant set: the kernel refuses every change to it
-  while the ruleset is loaded.
+  second, 30 days from the third on. A last rule drops a SYN to a trap port even when a set
+  is full and the ban could not be recorded. `crowdsec_ban` is only declared; the bouncer
+  that fills it comes in step 3. The allowlist is a constant set: the kernel refuses every
+  change to it while the ruleset is loaded.
 - `banprobe`: a second container in the site's namespace that follows `nft monitor` and
   writes every ban, timestamped, to the `evidence` volume.
 - `src/ndlab/`: the glue. `edge.py` renders the ruleset template, `banprobe.py` turns monitor
@@ -71,12 +72,15 @@ address and as each "internet" identity), has no route to anything else, cannot 
 Docker host or the site's `lab_mgmt` address, and nothing is left behind after tear-down.
 
 `scripts/check-bans.sh` exits 0 only if the site refuses to start without a loadable
-ruleset; the kernel holds the rules in the planned order with a constant allowlist; a trap
-hit from `203.0.113.10` bans it for tier 1, a second for tier 2 and a third for tier 3;
-spoofed SYNs from `198.51.100.53` to the trap ports ban nobody and that address keeps
-reaching the site; the benign client `192.0.2.10` is never banned; the banprobe log shows
-each ban with a timestamp; and nothing is left behind after tear-down. It runs at scale 1800
-(see below) and takes about a minute and a half once the images are built.
+ruleset; a SYN to a trap port is still dropped when a set is full
+(`scripts/full-sets-probe.sh`, in a throwaway container with one-element sets); the kernel
+holds the rules in the planned order with a constant allowlist; a trap hit from
+`203.0.113.10` bans it for tier 1, a second for tier 2 and a third for tier 3; the allowlist
+rule counts exactly the spoofed SYNs sent from `198.51.100.53` to the trap ports, which ban
+nobody, and that address keeps reaching the site; the benign client `192.0.2.10` is never
+banned; the banprobe log shows each ban with a timestamp; and nothing is left behind after
+tear-down. It runs at scale 1800 (see below) and takes about a minute and a half once the
+images are built.
 
 ### Time scale
 

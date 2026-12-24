@@ -222,8 +222,10 @@ def test_rules_come_in_the_planned_order() -> None:
         "ip saddr @crowdsec_ban counter drop",
         "ip6 saddr @crowdsec_ban6 counter drop",
     ]
-    assert len(rules) == 12
-    assert all(_TRAP_RULE.match(rule) for rule in rules[6:])
+    assert all(_TRAP_RULE.match(rule) for rule in rules[6:12])
+    # Last, the drop that holds when a set is full and no ban could be recorded. It adds
+    # to no set and traces nothing.
+    assert rules[12:] == ["tcp flags syn / fin,syn,rst,ack tcp dport @trap_ports counter drop"]
     # Nothing accepts or drops ahead of the allowlist, and nothing else ever accepts.
     assert [rule for rule in rules if rule.endswith("accept")] == rules[:2]
 

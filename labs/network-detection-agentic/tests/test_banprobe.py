@@ -40,13 +40,15 @@ TRACE_RULE_TIER3 = (
     f"add @trap_ban {{ ip saddr timeout 24m }} {_DROP}"
 )
 TRACE_RULE = TRACE_RULE_TIER2
+#: The IPv6 twin: one attempt between two documentation addresses on the site's loopback.
 TRACE_PACKET_V6 = (
-    'trace id 82d97489 inet ndlab_edge prerouting packet: iif "lo" ip6 saddr ::1 ip6 daddr ::1 '
-    "ip6 dscp cs0 ip6 ecn not-ect ip6 hoplimit 64 ip6 flowlabel 463650 ip6 nexthdr tcp "
-    "ip6 length 40 tcp sport 42212 tcp dport 23 tcp flags == syn tcp window 65476 "
+    'trace id ac3e0327 inet ndlab_edge prerouting packet: iif "lo" '
+    "ip6 saddr 2001:db8:203::10 ip6 daddr 2001:db8:10::2 ip6 dscp cs0 ip6 ecn not-ect "
+    "ip6 hoplimit 64 ip6 flowlabel 710475 ip6 nexthdr tcp ip6 length 40 tcp sport 39837 "
+    "tcp dport 23 tcp flags == syn tcp window 65476 "
 )
 TRACE_RULE_V6 = (
-    f"trace id 82d97489 inet ndlab_edge prerouting rule {_SYN_TO_TRAP} "
+    f"trace id ac3e0327 inet ndlab_edge prerouting rule {_SYN_TO_TRAP} "
     "add @strikes6 { ip6 saddr . 0x00000001 timeout 1h12m } "
     f"add @trap_ban6 {{ ip6 saddr timeout 2s }} {_DROP}"
 )
@@ -141,7 +143,7 @@ def test_ipv6_trap_ban_is_read_the_same_way() -> None:
 
     assert (record["set"], record["address"], record["timeout_s"], record["dport"]) == (
         "trap_ban6",
-        "::1",
+        "2001:db8:203::10",
         2.0,
         23,
     )
@@ -155,7 +157,7 @@ def test_interleaved_traces_are_matched_by_their_id() -> None:
     (v6,) = parser.feed(TRACE_RULE_V6, T0 + 2)
     (v4,) = parser.feed(TRACE_RULE, T0 + 3)
 
-    assert (v6["address"], v6["epoch_ns"]) == ("::1", T0 + 1)
+    assert (v6["address"], v6["epoch_ns"]) == ("2001:db8:203::10", T0 + 1)
     assert (v4["address"], v4["epoch_ns"]) == ("203.0.113.10", T0)
 
 
