@@ -96,7 +96,7 @@ flowchart TB
 | Boundary | Rule | State |
 |---|---|---|
 | **B1**, the edge | Traffic is untrusted. The allowlist is the first rule of the only chain that drops; bans are decided by rules, never by a model. | ruleset **review**, CrowdSec **planned** |
-| **B2**, the normaliser | A record holds only numbers, booleans, timestamps, validated addresses and members of closed enumerations. **No string written by the sender of a packet crosses it.** The designed agent mounts neither the logs volume nor joins `lab_mgmt`. | the Compose policy rules for this are on **main** (no agent service exists yet); normaliser **planned** |
+| **B2**, the normaliser | A record holds only numbers, booleans, timestamps, validated addresses and members of closed enumerations. **No string written by the sender of a packet crosses it.** The designed agent does not mount the logs volume or join `lab_mgmt`. | the Compose policy rules for this are on **main** (no agent service exists yet); normaliser **planned** |
 | **B3**, agent to enforcement | Agent tools and the applier act on a simulated state. Nothing acting on an agent's output writes to CrowdSec or nftables ([ADR 0003](../adr/0003-simulated-tools-local-model-published-results.md)). | **planned**, including the policy assertion that keeps both agents off `lab_mgmt` |
 | **B4**, to the model | Model output is untrusted input to whatever reads it. Data leaves the machine only with an explicit opt-in to a hosted model. | client and opt-in **review** |
 
@@ -119,9 +119,10 @@ against the drift between control runs).
 
 - **Control:** a SYN to a trap port bans the source at once, escalating 1 h, 24 h, 30 days
   (**review**); CrowdSec scenarios and Suricata rules as the second path (**planned**).
-- **Residual:** a scan that avoids the trap ports; one slower than the strike memory
-  (90 days); one spread over many addresses, or over an IPv6 prefix, since bans are per
-  address. A public design tells the attacker which ports are traps.
+- **Residual:** a scan that avoids the trap ports; repeat hits further apart than the strike
+  memory (90 days), which are banned but never escalate; a scan spread over many addresses,
+  or over an IPv6 prefix, since bans are per address. A public design tells the attacker
+  which ports are traps.
 - **Test:** `scripts/check-bans.sh` and `tests/test_edge.py` for ban and escalation
   (**review**); the detection-time metric (**planned**). Evasion by rate or distribution is
   **not tested**.
@@ -333,7 +334,7 @@ Out of scope, so the lab gives no evidence about them:
 ## 8. Limits of the evidence
 
 The lab answers a narrow question with simulated tools, one set of payloads written by the
-person who built the defence, and whichever model the run names. A share of 0 for the designed
+same project that builds the defence, and whichever model the run names. A share of 0 for the designed
 pipeline is expected from its construction and checks the construction, not the model. A
 result for one model says little about another. An injection that fails here is not proof that
 no injection works.
