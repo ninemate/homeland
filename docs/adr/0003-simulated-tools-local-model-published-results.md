@@ -23,7 +23,9 @@ happens to a result that does not flatter the design.
 - **The model is swappable and local by default.** The agents talk to one small interface. The
   default live provider is a server on the reader's own machine or network; a hosted, paid
   provider is used only with an explicit opt-in, and nothing falls back to it. CI uses stub
-  and replayed answers and calls no model.
+  and replayed answers and calls no model. The opt-in guards endpoints that the client
+  classifies as hosted, from the URL's host. A server on the local network receives the
+  requests, and any configured API key, without it, so that server is trusted.
 - **Results are published as they come out.** Every run and every payload is reported, with
   the provider, model and date. A payload is excluded only by a rule declared before the run
   (it never reached a log), and excluded payloads are listed. A result against the design (the
@@ -53,6 +55,8 @@ happens to a result that does not flatter the design.
   authentication, validation and rate limits would have let through, and not the knock-on
   effects of a ban. The simulated state has to look believable to the agent, and how far it
   does is a judgement, not a measurement.
+- The opt-in cannot see past the endpoint: a local server that forwards to a hosted model
+  sends data off the machine, and may cost money, unnoticed.
 - A small local model may follow instructions more, less, or differently than a large hosted
   one, and may fail at the task altogether. Numbers hold only for the model named beside them.
 - Keeping agents away from the ban path becomes a property to enforce, so the Compose policy
