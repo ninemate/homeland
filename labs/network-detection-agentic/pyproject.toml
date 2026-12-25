@@ -3,7 +3,7 @@ name = "ndlab"
 version = "0.0.0"
 description = "Glue code and measurement harness for the network detection lab (case study 1)."
 requires-python = ">=3.14"
-dependencies = []
+dependencies = ["pyyaml"]
 
 # Development tools are pinned with hashes in requirements-dev.txt, generated from
 # requirements-dev.in:
