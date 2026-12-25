@@ -13,6 +13,7 @@ from typing import Any
 
 from ndlab.model.redact import Redactor
 from ndlab.model.types import (
+    ConfigError,
     ModelClient,
     ModelError,
     ModelRequest,
@@ -37,6 +38,13 @@ class TranscriptClient(ModelClient):
         return self.inner.provenance()
 
     def complete(self, request: ModelRequest) -> ModelResponse:
+        # Before any call or fixture lookup: another model would be billed, and the run's
+        # metadata would name the wrong one.
+        if request.model != self.model:
+            raise ConfigError(
+                f"the request names model {request.model!r}, "
+                f"this client is configured for {self.model!r}"
+            )
         entry: dict[str, Any] = {
             "mode": self.mode,
             "provider": self.provider,

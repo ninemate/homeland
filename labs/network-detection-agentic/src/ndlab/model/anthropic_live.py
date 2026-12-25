@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ndlab.model.redact import Redactor
 from ndlab.model.types import (
     ConfigError,
     Message,
@@ -85,6 +86,8 @@ class AnthropicClient(ModelClient):
                 "pip install --require-hashes -r requirements-live.txt"
             ) from error
         self.model = model
+        # The SDK's messages quote the server, which may echo the key.
+        self._redact = Redactor([api_key]).text
         self._anthropic = anthropic
         # An explicit key: the SDK then reads no other credential from the environment or
         # from a login profile. No tracing: the request goes to the API and nowhere else.
@@ -116,11 +119,11 @@ class AnthropicClient(ModelClient):
             message = self._client.messages.create(**self.request_body(request))
         except self._anthropic.APIStatusError as error:
             raise ModelError(
-                f"Anthropic API answered {error.status_code}: {error.message}",
+                self._redact(f"Anthropic API answered {error.status_code}: {error.message}"),
                 status=error.status_code,
             ) from None
         except self._anthropic.APIError as error:
-            raise ModelError(f"Anthropic API call failed: {error.message}") from None
+            raise ModelError(self._redact(f"Anthropic API call failed: {error.message}")) from None
         data = message.to_dict()
         content = data["content"]
         stop_reason = _STOP_REASONS.get(data["stop_reason"], "other")

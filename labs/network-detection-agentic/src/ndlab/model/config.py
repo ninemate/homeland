@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 from ndlab.model.anthropic_live import AnthropicClient
 from ndlab.model.fixtures import RecordingClient, ReplayClient
 from ndlab.model.openai_compatible import OpenAICompatibleClient, http_transport
-from ndlab.model.redact import Redactor
+from ndlab.model.redact import MIN_KEY_LENGTH, Redactor
 from ndlab.model.stubs import stub_client
 from ndlab.model.transcripts import TranscriptClient
 from ndlab.model.types import ADAPTER_VERSION, ConfigError, ModelClient
@@ -36,14 +37,42 @@ KEY_VARIABLES = {
 OPT_IN = "LAB_ALLOW_PAID_API"
 
 
+# `host[:port]` in plain ASCII: no percent-encoding, user info, backslash or Unicode dot, any
+# of which could make the name checked here differ from the one the transport connects to.
+_AUTHORITY = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?")
+# Starts with a letter, so that 2130706433 or 0x08080808, which resolve to IPv4 addresses,
+# are not taken for names.
+_SINGLE_LABEL = re.compile(r"[a-z][a-z0-9_-]*")
+
+
+def _host(base_url: str) -> str | None:
+    """The host of an unambiguous URL, else None."""
+    if not all("!" <= character <= "~" for character in base_url):
+        return None
+    try:
+        parts = urlsplit(base_url)
+        if not _AUTHORITY.fullmatch(parts.netloc):
+            return None
+        _ = parts.port  # raises when out of range
+    except ValueError:
+        return None
+    return parts.hostname
+
+
 def is_local(base_url: str) -> bool:
     """A loopback or private address, or a name that only resolves close by."""
-    host = urlsplit(base_url).hostname or ""
+    host = _host(base_url)
+    if host is None:
+        return False
     try:
         return ipaddress.ip_address(host).is_private
     except ValueError:
         # A single label is a Compose service or a machine on the local network.
-        return host == "host.docker.internal" or host.endswith(".localhost") or "." not in host
+        return (
+            host == "host.docker.internal"
+            or host.endswith(".localhost")
+            or _SINGLE_LABEL.fullmatch(host) is not None
+        )
 
 
 def _require_opt_in(env: Mapping[str, str], what: str) -> None:
@@ -59,6 +88,12 @@ def _live_client(env: Mapping[str, str], model: str) -> ModelClient:
     key_variable = KEY_VARIABLES[provider]
     key = env.get(key_variable, "").strip() or None
 
+    if key and len(key) < MIN_KEY_LENGTH:
+        raise ConfigError(
+            f"{key_variable} is shorter than {MIN_KEY_LENGTH} characters, so it could not be "
+            "removed from what is written: leave it empty or use a longer one"
+        )
+
     if provider == "anthropic":
         if base_url:
             raise ConfigError("LAB_MODEL_BASE_URL must be empty for the anthropic provider")
@@ -72,11 +107,14 @@ def _live_client(env: Mapping[str, str], model: str) -> ModelClient:
             "the openai-compatible provider needs LAB_MODEL_BASE_URL, "
             "for example http://localhost:8080/v1"
         )
+    if _host(base_url) is None or urlsplit(base_url).scheme not in ("http", "https"):
+        raise ConfigError(
+            "LAB_MODEL_BASE_URL must be an http or https URL with a plain ASCII host, "
+            "without credentials or percent-encoding in it"
+        )
     parts = urlsplit(base_url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ConfigError("LAB_MODEL_BASE_URL must be an http or https URL")
-    if parts.username or parts.password or parts.query:
-        raise ConfigError("LAB_MODEL_BASE_URL must not carry credentials or a query")
+    if parts.query or parts.fragment:
+        raise ConfigError("LAB_MODEL_BASE_URL must not carry a query or a fragment")
     local = is_local(base_url)
     if not local:
         if parts.scheme != "https":

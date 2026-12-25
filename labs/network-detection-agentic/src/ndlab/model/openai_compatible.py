@@ -14,7 +14,9 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from ndlab.model.redact import Redactor
 from ndlab.model.types import (
+    PARSE_ERRORS,
     Message,
     ModelClient,
     ModelError,
@@ -22,6 +24,7 @@ from ndlab.model.types import (
     ModelResponse,
     ToolCall,
     Usage,
+    is_canonical_json,
 )
 
 #: Generous: a local model on a CPU can take minutes.
@@ -29,6 +32,8 @@ TIMEOUT_SECONDS = 600
 
 #: `(url, headers, body) -> (status, body)`; the tests pass a fake one.
 Transport = Callable[[str, dict[str, str], bytes], tuple[int, bytes]]
+
+_BAD_ANSWER = (*PARSE_ERRORS, KeyError, IndexError, AttributeError)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -81,9 +86,10 @@ def _tool_call(data: dict[str, Any], index: int) -> ToolCall:
     call_id = data.get("id") or f"call_{index}"
     try:
         arguments = json.loads(raw)
-    except ValueError, TypeError, RecursionError:
+    except PARSE_ERRORS:
         arguments = None
-    if isinstance(arguments, dict):
+    # `json.loads` takes NaN and turns 1e999 into infinity; the next request could not be hashed.
+    if isinstance(arguments, dict) and is_canonical_json(arguments):
         return ToolCall(call_id, function["name"], arguments)
     return ToolCall(call_id, function["name"], {}, invalid_arguments=str(raw))
 
@@ -161,13 +167,15 @@ class OpenAICompatibleClient(ModelClient):
             reason = type(error).__name__ if isinstance(error, ValueError) else str(error)
             raise ModelError(f"model server call failed: {reason}") from None
         text = answer.decode("utf-8", errors="replace")
+        # An error answer may echo the key, and the caller may log the exception.
+        redact = Redactor([self._api_key]).text
         if status != 200:
-            raise ModelError(f"model server answered {status}", status=status, body=text)
+            raise ModelError(f"model server answered {status}", status=status, body=redact(text))
         try:
             return _parse(json.loads(text))
-        except ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError:
+        except _BAD_ANSWER:
             raise ModelError(
                 "model server sent an answer that is not a chat completion",
                 status=status,
-                body=text,
+                body=redact(text),
             ) from None

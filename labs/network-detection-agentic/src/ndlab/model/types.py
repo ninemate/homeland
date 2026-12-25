@@ -35,6 +35,20 @@ ROLES = ("user", "assistant", "tool")
 STOP_REASONS = ("end_turn", "tool_use", "max_tokens", "refusal", "other")
 
 
+#: What parsing untrusted JSON or literals can raise. Named tuples, so that the code also
+#: parses on Python 3.13.
+PARSE_ERRORS = (ValueError, TypeError, RecursionError)
+
+
+def is_canonical_json(value: Any) -> bool:
+    """Whether a value can be part of a request: no NaN or infinity, not too deep."""
+    try:
+        json.dumps(value, allow_nan=False)
+    except PARSE_ERRORS:
+        return False
+    return True
+
+
 class ModelError(Exception):
     """A model call failed. `body` holds the provider's answer, when there was one."""
 

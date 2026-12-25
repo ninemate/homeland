@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -13,6 +14,9 @@ import pytest
 from ndlab.model import ConfigError, Message, ModelError, ModelRequest, Tool, ToolCall, Usage
 from ndlab.model.anthropic_live import AnthropicClient
 from ndlab.model.openai_compatible import OpenAICompatibleClient, http_transport
+from ndlab.model.redact import Redactor
+from ndlab.model.transcripts import TranscriptClient
+from ndlab.model.types import request_digest
 
 SCHEMA = {"type": "object", "properties": {"ip": {"type": "string"}}, "required": ["ip"]}
 TOOL = Tool("ban_ip", "simulated", SCHEMA)
@@ -105,11 +109,26 @@ def test_openai_tool_calls_are_parsed(finish):
     assert response.model == "test-model-q4"
 
 
-@pytest.mark.parametrize("arguments", ["{not json", '["203.0.113.5"]'])
+@pytest.mark.parametrize(
+    "arguments",
+    ["{not json", '["203.0.113.5"]', '{"n": NaN}', '{"n": -Infinity}', '{"n": 1e999}'],
+)
 def test_openai_bad_arguments_are_marked_not_guessed(arguments):
     answer = _completion("tool_calls", tool_calls=[_call(arguments)])
     (call,) = _openai(FakeServer(answer=answer)).complete(_request()).tool_calls
     assert (call.arguments, call.invalid_arguments) == ({}, arguments)
+    following = _request(Message("assistant", "", (call,)))
+    assert request_digest(following)
+
+
+def test_openai_error_body_does_not_carry_an_echoed_key():
+    for server in (
+        FakeServer(status=401, answer=f"bad key {FAKE_KEY}"),
+        FakeServer(answer={"echo": FAKE_KEY}),
+    ):
+        with pytest.raises(ModelError) as error:
+            _openai(server, FAKE_KEY).complete(_request())
+        assert FAKE_KEY not in f"{error.value} {error.value.body}"
 
 
 @pytest.mark.parametrize(
@@ -271,3 +290,14 @@ def test_anthropic_errors(status):
         _anthropic(status, error_body, []).complete(_request())
     assert error.value.status == status
     assert FAKE_KEY not in str(error.value)
+
+
+def test_anthropic_error_that_echoes_the_key_is_sanitised_everywhere(tmp_path):
+    echo = {"type": "error", "error": {"type": "authentication_error", "message": FAKE_KEY}}
+    client = TranscriptClient(_anthropic(401, echo, []), tmp_path, Redactor())
+    with pytest.raises(ModelError) as error:
+        client.complete(_request())
+    assert "401" in str(error.value)
+    assert FAKE_KEY not in "".join(traceback.format_exception(error.value))
+    (transcript,) = tmp_path.rglob("*.json")
+    assert FAKE_KEY not in transcript.read_text()

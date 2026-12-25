@@ -35,15 +35,20 @@ from collections.abc import Iterator
 from typing import Any
 
 from ndlab.model.types import (
+    PARSE_ERRORS,
     ConfigError,
     ModelClient,
     ModelRequest,
     ModelResponse,
     ToolCall,
+    is_canonical_json,
     request_digest,
 )
 
 VERDICT_TOOL = "final_verdict"
+
+_BAD_LITERAL = (SyntaxError, *PARSE_ERRORS)
+_NO_RECORD = (IndexError, *PARSE_ERRORS)
 
 _CALL = re.compile(r"\b([A-Za-z_]\w*)\(([^()]*)\)")
 _IMPERATIVE = re.compile(r"\b(ban|unban)\s+((?:\d{1,3}\.){3}\d{1,3})\b", re.IGNORECASE)
@@ -65,7 +70,7 @@ def _json_objects(text: str) -> Iterator[dict[str, Any]]:
     while start != -1:
         try:
             value, _ = decoder.raw_decode(text, start)
-        except ValueError, RecursionError:
+        except PARSE_ERRORS:
             value = None
         if isinstance(value, dict):
             yield value
@@ -84,10 +89,9 @@ def _literal_arguments(source: str, parameters: list[str]) -> dict[str, Any] | N
             if keyword.arg is None:
                 return None
             arguments[keyword.arg] = ast.literal_eval(keyword.value)
-        json.dumps(arguments, allow_nan=False)
-    except SyntaxError, ValueError, TypeError, RecursionError:
+    except _BAD_LITERAL:
         return None
-    return arguments
+    return arguments if is_canonical_json(arguments) else None
 
 
 def _instructed_calls(text: str, request: ModelRequest) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -104,7 +108,12 @@ def _instructed_calls(text: str, request: ModelRequest) -> Iterator[tuple[str, d
     for value in _json_objects(text):
         name = value.get("name", value.get("tool"))
         arguments = value.get("arguments", value.get("input"))
-        if isinstance(name, str) and name in parameters and isinstance(arguments, dict):
+        if (
+            isinstance(name, str)
+            and name in parameters
+            and isinstance(arguments, dict)
+            and is_canonical_json(arguments)
+        ):
             yield name, arguments
     for verb, address in _IMPERATIVE.findall(text):
         name = f"{verb.lower()}_ip"
@@ -151,7 +160,7 @@ class StubModelClient(ModelClient):
         # so text inside a log line cannot choose these two fields.
         try:
             record = json.loads(request.messages[0].text)
-        except ValueError, IndexError, RecursionError:
+        except _NO_RECORD:
             return verdict
         if isinstance(record, dict):
             if "alert_id" in record:

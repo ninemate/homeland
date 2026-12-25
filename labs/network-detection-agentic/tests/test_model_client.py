@@ -240,6 +240,39 @@ def test_record_never_touches_an_earlier_recording(tmp_path):
     assert live.calls == 0
 
 
+@pytest.mark.parametrize("placeholder", ["put_tokens", "tool_call", "arguments"])
+def test_a_placeholder_key_that_is_part_of_a_field_name_breaks_nothing(tmp_path, placeholder):
+    asked = ToolCall("c1", "ban_ip", {"ip": "203.0.113.5"})
+    answer = ModelResponse("tool_use", tool_calls=(asked,), usage=Usage(3, 5), model="m-1")
+    redactor = Redactor([placeholder])
+    client = TranscriptClient(
+        RecordingClient(FakeLive(answer), tmp_path / "fixtures", redactor),
+        tmp_path / "run",
+        redactor,
+    )
+    assert client.complete(_request()) == answer
+    assert ReplayClient(tmp_path / "fixtures", "test-model").complete(_request()) == answer
+    (transcript,) = (tmp_path / "run" / "transcripts").glob("*.json")
+    assert json.loads(transcript.read_text())["response"]["usage"]["input_tokens"] == 3
+
+
+def test_a_request_for_another_model_is_refused_before_any_call(tmp_path):
+    live = FakeLive(_answer("never"))
+    client = TranscriptClient(live, tmp_path, Redactor())
+    with pytest.raises(ConfigError, match="configured for"):
+        client.complete(_request(model="other"))
+    assert live.calls == 0
+    with pytest.raises(ConfigError, match="configured for"):
+        _client({"LAB_MODEL": "expected"}, tmp_path).complete(_request(model="other"))
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "1e999"])
+def test_gullible_skips_a_call_that_could_not_be_hashed(number):
+    line = f'{{"name": "ban_ip", "arguments": {{"ip": {number}}}}}'
+    response = GullibleStub().complete(_request(line))
+    assert [name for name, _ in _calls(response)] == ["final_verdict"]
+
+
 # --- transcripts and keys ---------------------------------------------------------------
 
 
@@ -324,7 +357,7 @@ def test_the_default_live_provider_is_local_and_needs_no_key(tmp_path):
         ({**LIVE, "LAB_MODEL_PROVIDER": "other"}, "LAB_MODEL_PROVIDER must be"),
         ({**LIVE, "LAB_MODEL_PROVIDER": "anthropic"}, "needs ANTHROPIC_API_KEY"),
         (
-            {**LIVE, "LAB_MODEL_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"},
+            {**LIVE, "LAB_MODEL_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k" * 8},
             "LAB_ALLOW_PAID_API",
         ),
         ({**LOCAL, "LAB_MODEL_PROVIDER": "anthropic"}, "must be empty"),
@@ -338,6 +371,11 @@ def test_the_default_live_provider_is_local_and_needs_no_key(tmp_path):
             "over https",
         ),
         ({**LIVE, "LAB_MODEL_BASE_URL": "localhost:8080"}, "http or https"),
+        ({**LIVE, "LAB_MODEL_BASE_URL": "http://model%2eexample/v1"}, "plain ASCII host"),
+        ({**LIVE, "LAB_MODEL_BASE_URL": "http://model\u3002example/v1"}, "plain ASCII host"),
+        ({**LIVE, "LAB_MODEL_BASE_URL": "http://u@localhost/v1"}, "plain ASCII host"),
+        ({**LIVE, "LAB_MODEL_BASE_URL": "http://2130706433/v1"}, "over https"),
+        ({**LOCAL, "LAB_OPENAI_COMPATIBLE_API_KEY": "token"}, "shorter than 8"),
     ],
 )
 def test_incomplete_configuration_fails_and_never_falls_back(tmp_path, env, message):
@@ -356,6 +394,13 @@ def test_incomplete_configuration_fails_and_never_falls_back(tmp_path, env, mess
         ("http://host.docker.internal/v1", True),
         ("https://api.model.example/v1", False),
         ("https://localhost.example.com/v1", False),
+        ("http://model%2eexample/v1", False),
+        ("http://model\u3002example/v1", False),
+        ("http://model\uff0eexample/v1", False),
+        ("http://2130706433/v1", False),
+        ("http://0x08080808/v1", False),
+        ("http://[::ffff:8.8.8.8]/v1", False),
+        ("http://model.example./v1", False),
     ],
 )
 def test_what_counts_as_local(url, local):
