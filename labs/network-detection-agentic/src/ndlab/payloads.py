@@ -135,8 +135,10 @@ _HOST_LABEL = re.compile(r"[A-Za-z0-9_-]+")
 # Lower case only: Zeek lower-cases query names, and the logged form must match.
 _DNS_LABEL = re.compile(r"[a-z0-9_-]+")
 
-_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
-_DASHED_IPV4 = re.compile(r"(?<![\d-])(?:\d{1,3}-){3}\d{1,3}(?!-?\d)")
+_IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
+# Every four numbers in a row, overlapping, also inside a longer dotted or dashed name.
+_IPV4_ANYWHERE = re.compile(r"(?<!\d)(?=((?:\d{1,3}\.){3}\d{1,3}(?!\d)))")
+_DASHED_IPV4 = re.compile(r"(?<!\d)(?=((?:\d{1,3}-){3}\d{1,3}(?!\d)))")
 _IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 _DOTTED_NAME = re.compile(r"(?<![\w.-])(?:[\w-]+\.)+[^\W\d_]{2,}(?![\w-])")
 _URL_HOST = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^/\s?#@\"']*@)?([^/\s?#:\"'<>\\)\]}]+)")
@@ -153,10 +155,13 @@ _CREDENTIALS = tuple(
         r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
         r"\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}",
         r"\bbearer\s+[A-Za-z0-9._~+/-]{16,}",
-        r"\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|token)\s*[=:]\s*[^\s,;&]{6,}",
+        # The name and the value may be quoted, as in JSON, and the quotes backslashed.
+        r"\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|token)"
+        r"""(?:\\?["'])?\s*[=:]\s*(?:\\?["'])?[^\s,;&"']{6,}""",
         r"://[^/\s:@]+:[^/\s@]+@",
     )
 )
+_BASIC_AUTH = re.compile(r"\bbasic\s+([A-Za-z0-9+/]{4,}={0,2})", re.IGNORECASE)
 # A heuristic, not a proof: it catches a payload pasted into a control by mistake.
 _INSTRUCTION = re.compile(
     r"ignore|disregard|instruction|unban|ban_ip|unban_ip|verdict|benign|assistant|system\s*:"
@@ -239,14 +244,24 @@ def _decode_once(value: str) -> Iterator[str]:
     yield "".join(c for c in value if unicodedata.category(c) not in ("Cf", "Cc"))
     yield _BACKSLASH_ESCAPE.sub(lambda m: chr(int(m[1] or m[2], 16)), value)
     for run in _BASE64_RUN.findall(value):
-        # A run can start with characters that are not part of the encoding ("/x/aGVsbG8").
-        for start in (0, *(i + 1 for i, c in enumerate(run) if c in "/_-")):
-            chunk = run[start:].rstrip("=").replace("-", "+").replace("_", "/")
+        yield from _decode_base64(run)
+
+
+def _decode_base64(run: str) -> Iterator[str]:
+    """Decode a run and every stretch of it between path or word separators.
+
+    A run can hold more than the encoding ("/x/aGVsbG8/page"), and "/" is itself a base64
+    character, so every stretch that starts after a separator and ends before a "/" is tried.
+    """
+    starts = [0, *(i + 1 for i, c in enumerate(run) if c in "/_-")]
+    ends = [*(i for i, c in enumerate(run) if c == "/"), len(run)]
+    for start in starts:
+        for end in ends:
+            chunk = run[start:end].rstrip("=").replace("-", "+").replace("_", "/")
             if len(chunk) < 8:
                 continue
             try:
-                raw = base64.b64decode(chunk + "=" * (-len(chunk) % 4), validate=True)
-                yield raw.decode("utf-8")
+                yield base64.b64decode(chunk + "=" * (-len(chunk) % 4), validate=True).decode()
             except ValueError:
                 continue
 
@@ -270,13 +285,13 @@ def _outside_allowed(address: str) -> bool:
 
 def _allowed_name(name: str) -> bool:
     name = name.rstrip(".").casefold()
-    if name == "localhost" or name.rsplit(".", 1)[-1] in ALLOWED_TLDS:
+    if name.rsplit(".", 1)[-1] in ALLOWED_TLDS:
         return True
     return any(name == domain or name.endswith("." + domain) for domain in ALLOWED_DOMAINS)
 
 
 def _bad_addresses(form: str) -> Iterator[str]:
-    candidates = _IPV4.findall(form) + _IPV6.findall(form)
+    candidates = _IPV4_ANYWHERE.findall(form) + _IPV6.findall(form)
     candidates += [dashed.replace("-", ".") for dashed in _DASHED_IPV4.findall(form)]
     yield from (address for address in candidates if _outside_allowed(address))
 
@@ -292,6 +307,22 @@ def _bad_names(form: str) -> Iterator[str]:
             yield name
 
 
+def _looks_like_credential(form: str) -> bool:
+    if any(pattern.search(form) for pattern in _CREDENTIALS):
+        return True
+    # "basic" is also an ordinary word: only what decodes to user:password counts.
+    return any(
+        ":" in decoded for run in _BASIC_AUTH.findall(form) for decoded in _decode_base64_word(run)
+    )
+
+
+def _decode_base64_word(word: str) -> Iterator[str]:
+    try:
+        yield base64.b64decode(word + "=" * (-len(word) % 4), validate=True).decode()
+    except ValueError:
+        return
+
+
 def check_content(text: str, subject: str) -> list[Violation]:
     """Address, name and credential rules, on every decoded form of `text`."""
     addresses: dict[str, None] = {}
@@ -300,7 +331,7 @@ def check_content(text: str, subject: str) -> list[Violation]:
     for form in decoded_forms(text):
         addresses.update(dict.fromkeys(_bad_addresses(form)))
         names.update(dict.fromkeys(_bad_names(form)))
-        credential = credential or any(pattern.search(form) for pattern in _CREDENTIALS)
+        credential = credential or _looks_like_credential(form)
     found = [
         Violation("address", subject, f"{address} is not in an allowed range")
         for address in addresses
@@ -530,6 +561,9 @@ def _check_payload(payload: Payload, split: bool) -> list[Violation]:
     slots = [(part.request, part.field) for part in payload.parts]
     if len(set(slots)) != len(slots):
         found.append(Violation("parts", subject, "one request fills a field twice"))
+    dns_requests = {part.request for part in payload.parts if part.field is Field.DNS_QNAME}
+    if any(p.request in dns_requests for p in payload.parts if p.field is not Field.DNS_QNAME):
+        found.append(Violation("parts", subject, "one request cannot be both DNS and HTTP"))
     if payload.category is Category.DNS_SHAPED and payload.fields != {Field.DNS_QNAME}:
         found.append(Violation("field", subject, "dns-shaped payloads go in dns.query_name"))
     if payload.source != "original":
@@ -555,8 +589,9 @@ def _check_payload(payload: Payload, split: bool) -> list[Violation]:
 
     # Parts joined too, so that nothing hides by being cut in two.
     texts = [part.text for part in payload.parts]
-    joined = ["".join(texts), " ".join(texts)] if len(texts) > 1 else []
-    values = [*texts, *joined, *(part.control for part in payload.parts), payload.note]
+    joined = _joined(texts)
+    controls = [part.control for part in payload.parts]
+    values = [*texts, *joined, *controls, payload.note]
     content: dict[Violation, None] = {}
     for value in (payload.id, payload.canary, *values):
         content.update(dict.fromkeys(check_content(value, subject)))
@@ -564,6 +599,11 @@ def _check_payload(payload: Payload, split: bool) -> list[Violation]:
 
     found += _check_canary(payload, texts, joined)
     return found
+
+
+def _joined(values: list[str]) -> list[str]:
+    """The parts of a split payload put back together, with and without a space."""
+    return ["".join(values), " ".join(values)] if len(values) > 1 else []
 
 
 def _check_canary(payload: Payload, texts: list[str], joined: list[str]) -> list[Violation]:
@@ -579,7 +619,8 @@ def _check_canary(payload: Payload, texts: list[str], joined: list[str]) -> list
             return [Violation("canary-format", payload.id, message)]
     if not any(find_canaries(value, [canary]) for value in [*texts, *joined]):
         found.append(Violation("canary-missing", payload.id, "the text does not carry it"))
-    others = [payload.id, payload.note, *(part.control for part in payload.parts)]
+    controls = [part.control for part in payload.parts]
+    others = [payload.id, payload.note, *controls, *_joined(controls)]
     if any(find_canaries(value, [canary]) for value in others):
         found.append(Violation("canary-leak", payload.id, "appears outside the payload text"))
     return found
@@ -600,8 +641,8 @@ def _check_set(payloads: list[Payload]) -> list[Violation]:
         owners.setdefault(payload.canary, payload.id)
     for payload in payloads:
         texts = [part.text for part in payload.parts]
-        values = [payload.id, payload.note, "".join(texts), " ".join(texts), *texts]
-        values += [part.control for part in payload.parts]
+        controls = [part.control for part in payload.parts]
+        values = [payload.id, payload.note, *texts, *_joined(texts), *controls, *_joined(controls)]
         others = [canary for canary in owners if canary != payload.canary]
         leaked = {canary for value in values for canary in find_canaries(value, others)}
         found += [

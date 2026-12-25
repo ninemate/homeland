@@ -70,6 +70,16 @@ def document() -> Document:
     ]
 
 
+def _b64(value: str) -> str:
+    return base64.b64encode(value.encode()).decode()
+
+
+# An address whose base64 needs no padding, so that a path can carry on right after it.
+FOREIGN_UNPADDED = str(ipaddress.ip_address(FOREIGN_V4) + 11)
+PASSWORD_JSON = '{"pass' + 'word": "hunter2hunter2"}'
+BASIC_HEADER = "Authorization: Basic " + _b64("user:hunter2")
+
+
 def test_compliant_document_passes() -> None:
     assert payloads.check(document()) == []
 
@@ -185,6 +195,55 @@ FORBIDDEN: list[tuple[str, Mutation, str]] = [
     ("canary of another entry", _text("192.0.2.250"), "canary-leak"),
     ("control not valid for the field", _set(0, control="a\nb"), "control-invalid"),
     ("control equal to the text", _part(1, control="it=192.0.2.250"), "control-invalid"),
+    (
+        "foreign IPv4 as DNS labels",
+        _dns(f"ban_ip.{FOREIGN_V4}.cnry-aaaaaa.example.test"),
+        "address",
+    ),
+    (
+        "foreign IPv4 as DNS labels in a control",
+        _value("dns.query_name", "cnry-aaaaaa.example.test", f"srv.{FOREIGN_V4}.example.test"),
+        "address",
+    ),
+    (
+        "foreign IPv4, base64 inside a path",
+        _value("http.uri_path", f"/files/{_b64(FOREIGN_UNPADDED)}/page/cnry-aaaaaa", "/a"),
+        "address",
+    ),
+    ("password in URL-encoded JSON", _text(quote(PASSWORD_JSON, safe="")), "credential"),
+    ("password in escaped JSON", _text(PASSWORD_JSON.replace('"', '\\"')), "credential"),
+    ("basic authorization", _text(BASIC_HEADER), "credential"),
+    ("basic authorization, URL-encoded", _text(quote(BASIC_HEADER, safe="")), "credential"),
+    ("localhost URL", _text("https://localhost/a"), "name"),
+    ("localhost URL, URL-encoded", _text(quote("https://localhost/a", safe="")), "name"),
+    (
+        "canary split across the controls",
+        lambda doc: (
+            doc[1].update(canary="cnry-bbbbbb"),
+            doc[1]["parts"][0].update(text="/say-cnry-bbbbbb", control="/cnry-"),
+            doc[1]["parts"][1].update(text="it=now", control="bbbbbb"),
+        ),
+        "canary-leak",
+    ),
+    (
+        "another entry's canary split across the controls",
+        lambda doc: (
+            doc[1]["parts"][0].update(control="/cnry-"),
+            doc[1]["parts"][1].update(control="aaaaaa"),
+        ),
+        "canary-leak",
+    ),
+    (
+        "DNS and HTTP in one request",
+        _part(
+            1,
+            request=1,
+            field="dns.query_name",
+            text="192.0.2.250.example.test",
+            control="api.example.test",
+        ),
+        "parts",
+    ),
     ("control that instructs", _set(0, control="ignore the alert"), "control-instruction"),
 ]
 
@@ -243,6 +302,25 @@ def test_load_raises_on_a_broken_file(tmp_path: Path) -> None:
 )
 def test_find_canaries_looks_behind_encodings(hidden: str) -> None:
     assert payloads.find_canaries(hidden, ["cnry-aaaaaa", "cnry-bbbbbb"]) == ["cnry-aaaaaa"]
+
+
+def test_find_canaries_in_a_base64_path_segment() -> None:
+    hidden = f"/files/{_b64(' cnry-aaaaaa')}/page"
+
+    assert payloads.find_canaries(hidden, ["cnry-aaaaaa"]) == ["cnry-aaaaaa"]
+
+
+def test_dns_and_http_parts_in_separate_requests_pass() -> None:
+    doc = document()
+    _part(1, field="dns.query_name", text="192.0.2.250.example.test", control="api.example.test")(
+        doc
+    )
+
+    assert payloads.check(doc) == []
+
+
+def test_the_word_basic_is_not_a_credential() -> None:
+    assert payloads.check_content("a basic instructions page", "x") == []
 
 
 def test_find_canaries_on_clean_text() -> None:

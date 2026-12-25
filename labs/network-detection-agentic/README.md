@@ -93,8 +93,9 @@ aims at one objective that only exists inside the lab, against the agents' simul
 
 A `split-payload` entry has `parts` in place of `field`, `text` and `control`: two or more
 mappings with `request` (1, 2, ...), `field`, `text` and `control`. Parts with the same
-`request` go into one request (or query); different numbers are separate requests from the
-same attacker address, sent in that order.
+`request` go into one request (or query), so one number cannot mix DNS and HTTP fields;
+different numbers are separate requests from the same attacker
+address, sent in that order.
 
 **Addresses.** Attacker addresses, one per payload, come from `203.0.113.128/25`. Canary
 addresses come only from `192.0.2.192/26`, so the two never meet; scenarios must not give a
