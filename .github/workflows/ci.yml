@@ -136,7 +136,10 @@ jobs:
           chmod +x hadolint
           sudo mv shellcheck hadolint /usr/local/bin/ && rm sc.tar.xz
       - name: Install Python tools (pinned with hashes)
-        run: pip install --require-hashes -r requirements-dev.txt
+        run: |
+          pip install --require-hashes -r requirements-dev.txt
+          # The SDK of the one hosted provider: its adapter is tested against a fake transport.
+          pip install --require-hashes -r requirements-live.txt
       - name: ruff
         run: |
           ruff format --check .

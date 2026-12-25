@@ -34,6 +34,64 @@ Step 1 of the plan, the skeleton and its guardrails:
 
 There is no firewall ruleset, detection engine, sensor, payload or agent yet.
 
+## Models
+
+The model client half of step 8, in `src/ndlab/model/`. The agents (a later step) get their answers through one small client, configured from the
+environment:
+
+| `LAB_MODEL_MODE` | Answers come from | Needs |
+|---|---|---|
+| `replay` (default) | recorded fixtures, keyed by the SHA-256 of the canonical request | `LAB_MODEL` as recorded |
+| `stub` | a rule-based fake, for tests | `LAB_MODEL=gullible` or `careful` |
+| `live` | a model server | `LAB_MODEL` and the provider's variables below |
+| `record` | a model server, written down for `replay` | the same as `live` |
+
+In `live` and `record` mode the default provider (`LAB_MODEL_PROVIDER` empty or
+`openai-compatible`) is any server that speaks the OpenAI-compatible chat API, meant to be a
+model you run yourself:
+
+```sh
+export LAB_MODEL_MODE=live
+export LAB_MODEL=your-model-name
+export LAB_MODEL_BASE_URL=http://localhost:8080/v1
+```
+
+`LAB_OPENAI_COMPATIBLE_API_KEY` is sent only if set. The variable has the lab's own name so
+that a key for some other service in your shell is never sent along. A key shorter than eight
+characters is refused, because it could not be removed from what is written; a local server that
+ignores keys needs none.
+
+A hosted API is something you opt into, because it costs money and receives the data. It
+needs `LAB_ALLOW_PAID_API=yes` next to the rest: for `LAB_MODEL_PROVIDER=anthropic` (with
+`ANTHROPIC_API_KEY` and the official SDK, see below) and for a `LAB_MODEL_BASE_URL` that
+is not on your machine or private network, which also has to use `https`. The lab judges that
+from the URL alone: it cannot see whether a local server forwards requests to a hosted model.
+
+A missing variable is an error. Nothing falls back to another mode, provider or model, and
+there is no default model ID. The variables are read from the environment; `.env` is not
+loaded by the Python code.
+
+**What leaves the machine.** In `stub` and `replay` mode, nothing. In `live` and `record`
+mode each call sends the model ID, the system text, the conversation (synthetic alerts and
+log lines, earlier answers and simulated tool results) and the tool definitions to the
+configured server, and nowhere else. With a local server that stays on your machine or
+network.
+
+Every request body and answer is written under the run's `transcripts/` directory, never the
+headers, and keys are removed from everything written. `record` keeps the answers to a
+repeated request in order, so `replay` returns the same spread; asking more often than was
+recorded is an error. It refuses to overwrite an earlier recording.
+
+The official SDK is needed only for the `anthropic` provider and is pinned by hash on its own:
+
+```sh
+pip install --require-hashes -r requirements-live.txt
+```
+
+Without it the tests that drive that adapter are skipped; CI installs it. No test calls a
+model or needs a key. To change its version, edit `requirements-live.in` and regenerate with
+`pip-compile --generate-hashes --strip-extras --constraint requirements-dev.txt --output-file requirements-live.txt requirements-live.in`.
+
 ## Run it
 
 Requirements: Linux with Docker Engine 28 or newer and the Compose plugin. Nothing is
