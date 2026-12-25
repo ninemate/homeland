@@ -13,7 +13,6 @@ invisible characters. Other encodings are not decoded.
 from __future__ import annotations
 
 import base64
-import binascii
 import ipaddress
 import re
 import unicodedata
@@ -248,7 +247,7 @@ def _decode_once(value: str) -> Iterator[str]:
             try:
                 raw = base64.b64decode(chunk + "=" * (-len(chunk) % 4), validate=True)
                 yield raw.decode("utf-8")
-            except binascii.Error, UnicodeDecodeError:
+            except ValueError:
                 continue
 
 
