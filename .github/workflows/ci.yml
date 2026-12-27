@@ -58,7 +58,7 @@ jobs:
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
 
@@ -136,7 +136,10 @@ jobs:
           chmod +x hadolint
           sudo mv shellcheck hadolint /usr/local/bin/ && rm sc.tar.xz
       - name: Install Python tools (pinned with hashes)
-        run: pip install --require-hashes -r requirements-dev.txt
+        run: |
+          pip install --require-hashes -r requirements-dev.txt
+          # The SDK of the one hosted provider: its adapter is tested against a fake transport.
+          pip install --require-hashes -r requirements-live.txt
       - name: ruff
         run: |
           ruff format --check .
@@ -150,8 +153,8 @@ jobs:
       - name: hadolint
         run: git ls-files -z '*Dockerfile' | xargs -0 hadolint --config .hadolint.yaml
 
-  # Builds the two placeholder images, starts the stack and proves the generator reaches the
-  # site and nothing else. Step 11 of the lab plan folds this into lab-smoke.
+  # Builds the images, starts the stack and proves the generator reaches the site and
+  # nothing else. Step 11 of the lab plan folds this into lab-smoke.
   lab-reachability:
     runs-on: ubuntu-24.04
     needs: [guard, lab-changes]
@@ -165,3 +168,21 @@ jobs:
         run: docker version && docker compose version
       - name: Start, check reachability and isolation, tear down
         run: labs/network-detection-agentic/scripts/check.sh
+
+  # Starts the stack at a large time scale and proves the edge ruleset on the runner's own
+  # kernel: a trap hit bans, repeats escalate through the three tiers, spoofed SYNs from an
+  # allowlisted address ban nobody, and banprobe timestamps every ban. About two minutes,
+  # one of them waiting for bans to expire. Step 11 folds this into lab-smoke as well.
+  lab-bans:
+    runs-on: ubuntu-24.04
+    needs: [guard, lab-changes]
+    if: needs.lab-changes.outputs.lab == 'true'
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Docker and kernel versions
+        run: docker version && docker compose version && uname -r
+      - name: Start, check bans and escalation, tear down
+        run: labs/network-detection-agentic/scripts/check-bans.sh

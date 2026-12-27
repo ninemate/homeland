@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from ndlab import compose_policy
+from ndlab import compose_policy, edge
 
 LAB_DIR = Path(__file__).resolve().parent.parent
 COMPOSE_FILE = LAB_DIR / "compose.yaml"
@@ -61,8 +61,14 @@ def compliant_model() -> Model:
                 "network_mode": "service:site",
                 "volumes": [{"type": "volume", "source": "logs", "target": "/var/log/nginx"}],
             },
-            "generator": {
+            "banprobe": {
                 "cap_add": ["NET_ADMIN"],
+                "cap_drop": ["ALL"],
+                "network_mode": "service:site",
+                "volumes": [{"type": "volume", "source": "evidence", "target": "/evidence"}],
+            },
+            "generator": {
+                "cap_add": ["NET_ADMIN", "NET_RAW"],
                 "cap_drop": ["ALL"],
                 "networks": {"lab_wan": {"ipv4_address": "10.255.10.20"}},
             },
@@ -199,6 +205,42 @@ FORBIDDEN: list[tuple[str, Callable[[Model], None], str, str]] = [
         "web",
     ),
     (
+        "NET_RAW on the site, which filters packets and crafts none",
+        _set("services.site.cap_add", ["NET_ADMIN", "NET_RAW"]),
+        "capability-wrong-service",
+        "site",
+    ),
+    (
+        "NET_RAW on banprobe, which only listens to nft monitor",
+        _set("services.banprobe.cap_add", ["NET_ADMIN", "NET_RAW"]),
+        "capability-wrong-service",
+        "banprobe",
+    ),
+    (
+        "banprobe keeps Docker's default NET_RAW",
+        _set("services.banprobe.cap_drop", []),
+        "default-net-raw",
+        "banprobe",
+    ),
+    (
+        "banprobe with a capability outside NET_ADMIN / NET_RAW",
+        _set("services.banprobe.cap_add", ["NET_ADMIN", "SYS_MODULE"]),
+        "capability-not-allowed",
+        "banprobe",
+    ),
+    (
+        "banprobe in the namespace of a service other than the site",
+        _set("services.banprobe.network_mode", "service:generator"),
+        "network-mode",
+        "banprobe",
+    ),
+    (
+        "banprobe on the host's network",
+        _set("services.banprobe.network_mode", "host"),
+        "network-mode",
+        "banprobe",
+    ),
+    (
         "Docker's default NET_RAW kept",
         _set("services.agent-naive.cap_drop", []),
         "default-net-raw",
@@ -325,15 +367,18 @@ def test_every_rule_has_a_failing_fixture() -> None:
     assert {rule for _, _, rule, _ in FORBIDDEN} == compose_policy.RULES
 
 
-def resolved_model(*files: Path, profiles: tuple[str, ...] = ("*",)) -> Model:
+def resolved_model(
+    *files: Path, profiles: tuple[str, ...] = ("*",), environment: dict[str, str] | None = None
+) -> Model:
     """Ask Compose for the resolved model of the given files and profiles, and nothing else.
 
-    The caller's COMPOSE_* variables (COMPOSE_PROFILES, COMPOSE_FILE) and a local `.env`
-    are kept out, so the result depends only on the committed files.
+    The caller's COMPOSE_* and LAB_* variables (COMPOSE_PROFILES, COMPOSE_FILE,
+    LAB_TIME_SCALE) and a local `.env` are kept out, so the result depends only on the
+    committed files and on what the test passes in `environment`.
     """
     environment = {
-        key: value for key, value in os.environ.items() if not key.startswith("COMPOSE_")
-    }
+        key: value for key, value in os.environ.items() if not key.startswith(("COMPOSE_", "LAB_"))
+    } | (environment or {})
     command = ["docker", "compose", "--env-file", os.devnull]
     for file in files:
         command += ["--file", str(file)]
@@ -366,6 +411,42 @@ def test_real_compose_file_has_the_planned_addresses() -> None:
     assert model["services"]["generator"]["networks"] == {
         "lab_wan": {"ipv4_address": "10.255.10.20"}
     }
+
+
+def test_real_compose_file_grants_exactly_the_planned_capabilities() -> None:
+    """Nothing more than the allowlist, and nothing the allowlist holds goes unused."""
+    model = resolved_model(COMPOSE_FILE)
+
+    granted = {
+        name: frozenset(service.get("cap_add") or []) for name, service in model["services"].items()
+    }
+    assert granted == {
+        "site": frozenset({"NET_ADMIN"}),
+        "banprobe": frozenset({"NET_ADMIN"}),
+        "generator": frozenset({"NET_ADMIN", "NET_RAW"}),
+    }
+    assert granted == compose_policy.ALLOWED_CAPABILITIES
+    assert all(service["cap_drop"] == ["ALL"] for service in model["services"].values())
+
+
+def test_real_compose_file_runs_banprobe_inside_the_site_namespace() -> None:
+    banprobe = resolved_model(COMPOSE_FILE)["services"]["banprobe"]
+
+    assert banprobe["network_mode"] == "service:site"
+    assert "networks" not in banprobe
+    assert banprobe["read_only"] is True
+    assert [(volume["source"], volume["target"]) for volume in banprobe["volumes"]] == [
+        ("evidence", "/evidence")
+    ]
+
+
+def test_real_compose_file_passes_the_time_scale_to_the_site() -> None:
+    """Unset, the scale is the renderer's default; set, it reaches the site unchanged."""
+    default = resolved_model(COMPOSE_FILE)["services"]["site"]["environment"]
+    chosen = resolved_model(COMPOSE_FILE, environment={"LAB_TIME_SCALE": "1800"})
+
+    assert default["LAB_TIME_SCALE"] == str(edge.DEFAULT_TIME_SCALE)
+    assert chosen["services"]["site"]["environment"]["LAB_TIME_SCALE"] == "1800"
 
 
 def test_lab_llm_exists_only_under_the_live_model_profile() -> None:
