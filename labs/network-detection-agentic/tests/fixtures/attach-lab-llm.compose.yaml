@@ -1,0 +1,13 @@
+# Test-only overlay, never used to run the lab.
+#
+# Compose leaves a network out of the resolved model until a service joins it, and no
+# service joins lab_llm before the agents exist. This overlay attaches a stand-in for the
+# designed agent, the way the real one will be attached, so the policy test can check the
+# lab_llm declaration of compose.yaml and that the network appears only under the
+# "live-model" profile.
+services:
+  agent-designed:
+    image: ndlab-policy-probe.test/never-pulled
+    profiles: [live-model]
+    cap_drop: [ALL]
+    networks: [lab_llm]

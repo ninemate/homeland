@@ -1,0 +1,136 @@
+# Lab for case study 1, steps 1 and 2 of PLAN.md: the three networks, the protected host with
+# its edge ruleset, banprobe, and the traffic generator.
+#
+# Guardrails (enforced by tests/test_compose_policy.py, see PLAN.md sections 7 and 8):
+# no privileged containers, no host networking, no published ports, no Docker socket,
+# every network internal except lab_llm, every subnet inside 10.255.0.0/16.
+#
+#   docker compose up --build --wait     start
+#   scripts/check.sh                     start, check reachability and isolation, tear down
+#   scripts/check-bans.sh                start, check bans and escalation, tear down
+#   docker compose down --volumes        tear down
+
+name: ndlab
+
+x-internet:
+  # The lab's "internet": documentation ranges that exist only inside the lab.
+  # 203.0.113.0/24 attackers, 192.0.2.0/24 benign clients, 198.51.100.0/24 the site's
+  # critical dependencies (198.51.100.53 is its resolver).
+  ranges: &internet_ranges "203.0.113.0/24 192.0.2.0/24 198.51.100.0/24"
+  # One address per range is enough to prove the routing model; step 4 adds the rest.
+  addresses: &internet_addresses "203.0.113.10/24 192.0.2.10/24 198.51.100.53/24"
+
+x-hardening: &hardening
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+# The site image, which banprobe runs as well. "ndlab" hands the image the two glue modules
+# it needs from src/ndlab without widening the build context.
+x-site-build: &site_build
+  context: ./site
+  additional_contexts:
+    ndlab: ./src/ndlab
+
+services:
+  # The protected host. Routes the "internet" ranges to the generator, loads the edge
+  # ruleset (site/edge.nft.template) into its own network namespace and answers HTTP on its
+  # lab_wan address. Later steps add nginx and the sensors.
+  site:
+    <<: *hardening
+    build: *site_build
+    cap_add: [NET_ADMIN] # ip route, nft
+    sysctls:
+      net.ipv4.ip_forward: 0 # the site never forwards between lab_wan and lab_mgmt
+    environment:
+      LAB_WAN_ADDRESS: 10.255.10.2
+      LAB_INTERNET_RANGES: *internet_ranges
+      LAB_INTERNET_NEXT_HOP: 10.255.10.20
+      # Every ban duration is divided by this (PLAN.md, section 4).
+      LAB_TIME_SCALE: ${LAB_TIME_SCALE:-360}
+    networks:
+      lab_wan:
+        ipv4_address: 10.255.10.2
+      lab_mgmt:
+        ipv4_address: 10.255.20.2
+    healthcheck:
+      test: ["CMD", "busybox", "wget", "-q", "-O", "/dev/null", "http://10.255.10.2/"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  # The clock for "time to ban": follows "nft -j monitor" in the site's namespace and
+  # appends every ban-set change, timestamped, to banprobe/bans.jsonl on the evidence volume
+  # (src/ndlab/banprobe.py says what the timestamps mean).
+  banprobe:
+    <<: *hardening
+    build: *site_build
+    network_mode: service:site
+    # The kernel answers no nftables netlink request and delivers no event without
+    # NET_ADMIN, read-only or not. Nothing else is granted, and the root filesystem is
+    # read-only.
+    cap_add: [NET_ADMIN]
+    read_only: true
+    entrypoint: ["python3", "-m", "ndlab.banprobe", "--log", "/evidence/banprobe/bans.jsonl"]
+    volumes:
+      - evidence:/evidence
+    depends_on:
+      site:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-s", "/evidence/banprobe/bans.jsonl"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  # The simulated outside. Holds the "internet" identities on a dummy interface and carries
+  # scapy for the edge ruleset check. Step 4 adds nmap, tcpreplay and the scenario runner.
+  generator:
+    <<: *hardening
+    build: ./generator
+    cap_add:
+      - NET_ADMIN # ip link, ip addr
+      - NET_RAW # scapy's packet sockets: crafted and spoofed packets
+    environment:
+      LAB_INTERNET_ADDRESSES: *internet_addresses
+    networks:
+      lab_wan:
+        ipv4_address: 10.255.10.20
+    healthcheck:
+      test: ["CMD-SHELL", "ip -4 -o addr show dev inet0 | grep -q inet"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  # What the measurement reads later. One directory per writer; banprobe/ is the first.
+  evidence:
+
+networks:
+  # The simulated outside; all attack traffic stays here. "isolated" removes the bridge's
+  # host-side address, so the Docker host is not reachable from this network either.
+  lab_wan:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: 10.255.10.0/24
+
+  # Local API, log collection and agent tools (later steps).
+  lab_mgmt:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: 10.255.20.0/24
+
+  # Outbound HTTPS to a hosted model API: the only network with a route out. No service
+  # joins it yet, so Compose never creates it. The policy test already requires any future
+  # member to be an agent service declared under the "live-model" profile.
+  lab_llm:
+    internal: false
+    ipam:
+      config:
+        - subnet: 10.255.30.0/24
