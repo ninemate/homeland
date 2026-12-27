@@ -2,7 +2,9 @@
 name = "ndlab"
 version = "0.0.0"
 description = "Glue code and measurement harness for the network detection lab (case study 1)."
-requires-python = ">=3.14"
+# 3.13 is Debian trixie's Python: the site image runs ndlab.edge and ndlab.banprobe on it.
+# Development and CI use 3.14.
+requires-python = ">=3.13"
 dependencies = []
 
 # Development tools are pinned with hashes in requirements-dev.txt, generated from
@@ -16,7 +18,7 @@ addopts = "-ra --strict-markers"
 
 [tool.ruff]
 line-length = 100
-target-version = "py314"
+target-version = "py313"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
