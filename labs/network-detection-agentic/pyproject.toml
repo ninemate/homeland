@@ -5,7 +5,8 @@ description = "Glue code and measurement harness for the network detection lab (
 # 3.13 is Debian trixie's Python: the site image runs ndlab.edge and ndlab.banprobe on it.
 # Development and CI use 3.14.
 requires-python = ">=3.13"
-dependencies = []
+# PyYAML is for the payload loader, which the site image does not take.
+dependencies = ["pyyaml"]
 
 # Development tools are pinned with hashes in requirements-dev.txt, generated from
 # requirements-dev.in:
