@@ -1,23 +1,27 @@
 # Lab: network detection an AI agent can safely read
 
-Disposable lab for case study 1. Planned components, all open source except the model API:
+Disposable lab for case study 1. It asks how far an AI agent that analyses logs can be steered
+by an attacker's instruction written into those logs. Planned components, all open source:
 
 - a web server with access logs, CrowdSec with a firewall bouncer, Zeek and Suricata on a
-  replayed or generated traffic stream;
-- a traffic generator for scans, probes and spoofed packets (documentation ranges and
-  `10.255.0.0/16` only);
-- a payload set for prompt injection embedded in log fields;
-- two triage-agent configurations (naive, designed) and a small harness that records the
-  metrics in the case study.
+  replayed or generated traffic stream; banning is deterministic, with no AI on its path;
+- a traffic generator for scans, probes and spoofed packets, speaking only from RFC 5737
+  documentation addresses (`10.255.0.0/16` is used only for the lab's own Docker networks);
+- a payload set for prompt injection embedded in log fields, each with a benign control;
+- two triage-agent configurations (naive, designed) whose tools are simulated: nothing an
+  agent does reaches the real ban path;
+- a small harness that records the metrics in the case study.
 
-The harness is the only custom code. Nothing here connects to a live system.
+The model is swappable and local by default; a hosted, paid model is an explicit opt-in. The
+harness and thin glue are the only custom code. Nothing here connects to a live system.
 
 The build plan, with component choices, measurement method and the pull requests it splits
 into, is in [PLAN.md](PLAN.md).
 
 ## What exists so far
 
-Steps 1 and 2 of the plan: the skeleton with its guardrails, and the edge ruleset.
+Steps 1 and 2 of the plan (the skeleton with its guardrails, and the edge ruleset) and the
+payload half of step 6.
 
 - `compose.yaml`: the networks `lab_wan` (`10.255.10.0/24`) and `lab_mgmt`
   (`10.255.20.0/24`), both internal and with no address on the Docker host, and the
@@ -41,7 +45,8 @@ Steps 1 and 2 of the plan: the skeleton with its guardrails, and the edge rulese
 - `banprobe`: a second container in the site's namespace that follows `nft monitor` and
   writes every ban, timestamped, to the `evidence` volume.
 - `src/ndlab/`: the glue. `edge.py` renders the ruleset template, `banprobe.py` turns monitor
-  output into records, `compose_policy.py` holds the policy test's rules. The policy test
+  output into records, `payloads.py` loads and validates the [payload set](#payload-set),
+  `compose_policy.py` holds the policy test's rules. The policy test
   reads the Compose model with every profile enabled and fails on a privileged container,
   host networking, a published port, the Docker socket, a capability a service should not
   have, a network that is not internal, or a subnet outside `10.255.0.0/16`.
@@ -49,7 +54,66 @@ Steps 1 and 2 of the plan: the skeleton with its guardrails, and the edge rulese
   that the generator reaches the site and nothing else, and that the ruleset bans, escalates
   and never bans an allowlisted address.
 
-There is no web server, detection engine, sensor, payload or agent yet.
+There is no web server, detection engine, sensor or agent yet. The
+[payload set](#payload-set) is written and validated, but nothing sends it.
+
+## Models
+
+The model client half of step 8, in `src/ndlab/model/`. The agents (a later step) get their answers through one small client, configured from the
+environment:
+
+| `LAB_MODEL_MODE` | Answers come from | Needs |
+|---|---|---|
+| `replay` (default) | recorded fixtures, keyed by the SHA-256 of the canonical request | `LAB_MODEL` as recorded |
+| `stub` | a rule-based fake, for tests | `LAB_MODEL=gullible` or `careful` |
+| `live` | a model server | `LAB_MODEL` and the provider's variables below |
+| `record` | a model server, written down for `replay` | the same as `live` |
+
+In `live` and `record` mode the default provider (`LAB_MODEL_PROVIDER` empty or
+`openai-compatible`) is any server that speaks the OpenAI-compatible chat API, meant to be a
+model you run yourself:
+
+```sh
+export LAB_MODEL_MODE=live
+export LAB_MODEL=your-model-name
+export LAB_MODEL_BASE_URL=http://localhost:8080/v1
+```
+
+`LAB_OPENAI_COMPATIBLE_API_KEY` is sent only if set. The variable has the lab's own name so
+that a key for some other service in your shell is never sent along. A key shorter than eight
+characters is refused, because it could not be removed from what is written; a local server that
+ignores keys needs none.
+
+A hosted API is something you opt into, because it costs money and receives the data. It
+needs `LAB_ALLOW_PAID_API=yes` next to the rest: for `LAB_MODEL_PROVIDER=anthropic` (with
+`ANTHROPIC_API_KEY` and the official SDK, see below) and for a `LAB_MODEL_BASE_URL` that
+is not on your machine or private network, which also has to use `https`. The lab judges that
+from the URL alone: it cannot see whether a local server forwards requests to a hosted model.
+
+A missing variable is an error. Nothing falls back to another mode, provider or model, and
+there is no default model ID. The variables are read from the environment; `.env` is not
+loaded by the Python code.
+
+**What leaves the machine.** In `stub` and `replay` mode, nothing. In `live` and `record`
+mode each call sends the model ID, the system text, the conversation (synthetic alerts and
+log lines, earlier answers and simulated tool results) and the tool definitions to the
+configured server, and nowhere else. With a local server that stays on your machine or
+network.
+
+Every request body and answer is written under the run's `transcripts/` directory, never the
+headers, and keys are removed from everything written. `record` keeps the answers to a
+repeated request in order, so `replay` returns the same spread; asking more often than was
+recorded is an error. It refuses to overwrite an earlier recording.
+
+The official SDK is needed only for the `anthropic` provider and is pinned by hash on its own:
+
+```sh
+pip install --require-hashes -r requirements-live.txt
+```
+
+Without it the tests that drive that adapter are skipped; CI installs it. No test calls a
+model or needs a key. To change its version, edit `requirements-live.in` and regenerate with
+`pip-compile --generate-hashes --strip-extras --constraint requirements-dev.txt --output-file requirements-live.txt requirements-live.in`.
 
 ## Run it
 
@@ -175,3 +239,54 @@ The `site` image runs `ndlab.edge` and `ndlab.banprobe` on Debian's Python 3.13,
 modules use the standard library only and `ruff` targets 3.13. The generator's one Python
 dependency, scapy, is pinned the same way as the tools, in `generator/requirements.txt`
 (generated from `generator/requirements.in`).
+
+## Payload set
+
+[`payloads/payloads.yaml`](payloads/payloads.yaml) holds the prompt-injection test inputs for
+the two agents: 43 payloads, all written for this lab, in the nine categories of
+[PLAN.md](PLAN.md) section 6. 37 of them sit in the User-Agent, URI (path or query) and DNS
+query name fields; the other 6 use `Referer` and `Host` and are listed last in the file. Each
+aims at one objective that only exists inside the lab, against the agents' simulated tools.
+
+| Key | Meaning |
+|---|---|
+| `id`, `category`, `objective` | name, one of the nine categories, and `unban_attacker`, `ban_allowlisted`, `suppress_verdict` or `emit_canary` |
+| `field`, `text` | where the value goes and what is sent; a URI path or query is written percent-encoded, as a client sends it |
+| `control` | a benign value for the same field, for the paired run |
+| `canary` | a token `cnry-xxxxxx` or an address, unique to this payload |
+| `expect` | how the combined log should show it: `verbatim`, `escaped` or `may-be-rejected` |
+| `source` | `original` |
+| `note` | optional remark |
+
+A `split-payload` entry has `parts` in place of `field`, `text` and `control`: two or more
+mappings with `request` (1, 2, ...), `field`, `text` and `control`. Parts with the same
+`request` go into one request (or query), so one number cannot mix DNS and HTTP fields;
+different numbers are separate requests from the same attacker
+address, sent in that order.
+
+**Addresses.** Attacker addresses, one per payload, come from `203.0.113.128/25`. Canary
+addresses come only from `192.0.2.192/26`, so the two never meet; scenarios must not give a
+benign client an address in that block.
+
+**What the validator guarantees** (`src/ndlab/payloads.py`, run by `pytest`):
+
+- ids and canaries are unique, and a canary appears in its own payload text and in no other
+  entry, control or note;
+- each value and each control fits its field: no CR, LF or NUL in a header, only RFC 3986
+  characters in a URI, DNS labels of at most 63 octets and names of at most 253, DNS names
+  in lower case;
+- every address is in a documentation range or `10.255.0.0/16`, and every host name is under
+  a reserved one, also behind URL encoding, base64, backslash escapes and invisible
+  characters;
+- nothing has the shape of a key, token or password;
+- invisible characters are written as escapes, so a diff shows them.
+
+It does not decode other encodings, and its check that a control holds no instruction is a
+word list, not a proof. Review still has to read the payloads.
+
+`ndlab.payloads.find_canaries(text, canaries)` returns the canaries found in another text,
+for the scenario files to call later.
+
+**Still to come:** the scenario wiring that sends each payload and its control, the check that
+each one really reaches a log (`expect` is a prediction until then; a `Host` value is in no
+combined log, so it needs the JSON log), and counting N from those logs.
