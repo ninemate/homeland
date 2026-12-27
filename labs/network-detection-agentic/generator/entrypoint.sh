@@ -1,5 +1,5 @@
 #!/bin/sh
-# Placeholder entrypoint of the traffic generator.
+# Entrypoint of the traffic generator.
 # Puts the lab's "internet" identities on a dummy interface, so the generator can speak
 # from documentation addresses that exist nowhere outside this container.
 set -eu
