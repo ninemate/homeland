@@ -26,9 +26,11 @@ nav:
   - Case studies:
       - case-studies/README.md
       - Network detection an AI agent can safely read: case-studies/network-detection-agentic.md
+      - 'Threat model: the log-injection lab': case-studies/network-detection-agentic-threat-model.md
   - Decisions:
       - adr/README.md
       - adr/0001-publish-synthetic-only.md
       - adr/0002-deterministic-enforcement-ai-advisory.md
+      - adr/0003-simulated-tools-local-model-published-results.md
   - Conventions:
       - conventions/synthetic-data.md

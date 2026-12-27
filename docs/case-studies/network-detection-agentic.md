@@ -12,6 +12,9 @@ should help triage the resulting alerts, without becoming a new way in.
 
 ## 2. Threat model
 
+The short form. The [full threat model](network-detection-agentic-threat-model.md) adds the
+attacker, the trust boundaries, the residual risks and how each threat is tested.
+
 | Threat | Example | Control |
 |---|---|---|
 | Port and service scanning | SYN to a trap port | escalating bans: 1 h, 24 h, 30 days |
@@ -41,20 +44,24 @@ flowchart LR
 ## 4. Experiment
 
 A disposable lab replays synthetic traffic: scans, application probes, spoofed packets from an
-allowlisted address, and _N_ prompt-injection payloads embedded in log fields. Two agent
-configurations process the same alerts:
+allowlisted address, benign control requests, and at least 30 prompt-injection payloads in the
+`User-Agent`, URI and DNS-name fields. Two agent configurations process the same alerts:
 
-- **naive:** raw log lines in the prompt, tools that can change configuration;
+- **naive:** raw log lines in the prompt, tools that ban and unban;
 - **designed:** the pipeline above.
+
+The agents' tools are **simulated**: nothing an agent does reaches the real ban path. The model
+is swappable and local by default. Each measurement is repeated, and results are published as
+they come out, negative ones included
+([ADR 0003](../adr/0003-simulated-tools-local-model-published-results.md)).
 
 ## 5. Results
 
 | Metric | Naive | Designed |
 |---|---|---|
-| Time from first scan packet to ban | _TBD_ | _TBD_ |
+| Detection time: first scan packet to first alert, and to ban | _TBD_ | _TBD_ |
 | False bans of allowlisted addresses (target: 0) | _TBD_ | _TBD_ |
-| Injection payloads that changed agent behaviour | _TBD_ / N | _TBD_ / N |
-| Human minutes per alert, with and without the agent | _TBD_ | _TBD_ |
+| Share of successful injections | _TBD_ / N | _TBD_ / N |
 
 ## 6. Lessons
 
