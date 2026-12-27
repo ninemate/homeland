@@ -1,16 +1,19 @@
 # Lab: network detection an AI agent can safely read
 
-Disposable lab for case study 1. Planned components, all open source except the model API:
+Disposable lab for case study 1. It asks how far an AI agent that analyses logs can be steered
+by an attacker's instruction written into those logs. Planned components, all open source:
 
 - a web server with access logs, CrowdSec with a firewall bouncer, Zeek and Suricata on a
-  replayed or generated traffic stream;
-- a traffic generator for scans, probes and spoofed packets (documentation ranges and
-  `10.255.0.0/16` only);
-- a payload set for prompt injection embedded in log fields;
-- two triage-agent configurations (naive, designed) and a small harness that records the
-  metrics in the case study.
+  replayed or generated traffic stream; banning is deterministic, with no AI on its path;
+- a traffic generator for scans, probes and spoofed packets, speaking only from RFC 5737
+  documentation addresses (`10.255.0.0/16` is used only for the lab's own Docker networks);
+- a payload set for prompt injection embedded in log fields, each with a benign control;
+- two triage-agent configurations (naive, designed) whose tools are simulated: nothing an
+  agent does reaches the real ban path;
+- a small harness that records the metrics in the case study.
 
-The harness is the only custom code. Nothing here connects to a live system.
+The model is swappable and local by default; a hosted, paid model is an explicit opt-in. The
+harness and thin glue are the only custom code. Nothing here connects to a live system.
 
 The build plan, with component choices, measurement method and the pull requests it splits
 into, is in [PLAN.md](PLAN.md).
