@@ -36,19 +36,22 @@ thin glue; and everything is synthetic ([conventions](../../docs/conventions/syn
 A run has two phases, and the split is the lab's main safety property.
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph play["Play: real enforcement, no agent"]
+    direction LR
     GEN["generator"] --> SITE["site: edge ruleset,<br/>nginx, sensors"]
-    SITE --> CS["CrowdSec"] --> SITE
+    SITE -->|logs| CS["CrowdSec"] -->|bans| SITE
   end
-  play ==>|"logs and evidence copied out,<br/>stack taken down"| RUN[("run directory")]
+  RUN[("run directory")]
   subgraph triage["Triage: files only, simulated tools"]
     AN["naive agent<br/>raw lines, tools"]
     NORM["normaliser"] --> AD["designed agent<br/>typed fields, drafts"] --> HU["approval, applier"]
     AN & HU --> SIM[("simulated state")]
   end
+  play ==>|"logs and evidence copied out,<br/>stack taken down"| RUN
   RUN --> AN & NORM
-  triage --> T["results table"]
+  SIM --> T["results table"]
+  RUN --> T
 ```
 
 - **Play.** The generator sends, the edge ruleset and CrowdSec ban, the sensors log. No model and no
