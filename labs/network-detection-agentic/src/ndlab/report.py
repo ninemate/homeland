@@ -66,7 +66,9 @@ def _section(run: Mapping[str, Any], metrics: Mapping[str, Any]) -> str:
 def _text(value: object) -> str:
     """Text from a file as one inert table cell: it may quote what an attacker wrote."""
     line = _UNPRINTABLE.sub(lambda m: f"\\u{ord(m[0]):04x}", str(value))
-    return re.sub(r"([\\`*_\[\]<>|&!])", r"\\\1", line)
+    line = re.sub(r"([\\`*_\[\]<>|&!])", r"\\\1", line)
+    # GitHub turns a bare URL or "www." name into a link; an escaped mark inside prevents it.
+    return re.sub(r"(?i)(:)(?=//)|(?<=www)(\.)", lambda m: f"\\{m[0]}", line)
 
 
 def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:

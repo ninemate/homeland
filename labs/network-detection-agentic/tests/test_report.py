@@ -194,13 +194,13 @@ def test_exclusions_failures_and_defects_are_listed() -> None:
 
 
 def test_text_from_evidence_stays_inert() -> None:
-    hostile = "a\nb|c <img src=x> ![d](https://help.example/) `e`\x1b[31m\u202e"
+    hostile = "a\nb|c <img src=x> ![d](https://help.example/) www.lab.test `e`\x1b[31m\u202e"
     cases = (case("ua-test-01", excluded=hostile),)
     text = table(Measurement((), (), cases, 3, ()))
     line = next(line for line in text.splitlines() if line.startswith("- ua-test-01"))
     assert line == (
-        r"- ua-test-01: a\\u000ab\|c \<img src=x\> \!\[d\](https://help.example/) \`e\`"
-        r"\\u001b\[31m\\u202e"
+        r"- ua-test-01: a\\u000ab\|c \<img src=x\> \!\[d\](https\://help.example/) www\.lab.test"
+        r" \`e\`\\u001b\[31m\\u202e"
     )
 
 
