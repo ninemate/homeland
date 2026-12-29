@@ -183,7 +183,7 @@ its resolver.) In order:
 4. **A last drop.** A SYN to a trap port that could not be banned because a set was full is
    dropped all the same.
 
-The ruleset is rendered from one template and loaded in one transaction before anything listens.
+The ruleset is rendered from one template, `site/edge.nft.template`, and loaded in one transaction before anything listens.
 A failed render or load stops the container.
 
 **`banprobe`** is the clock for bans. The kernel sends no set event for an element added from the

@@ -179,7 +179,8 @@ The agents will get their answers through one small client, configured from the 
 | `live` | a model server | `LAB_MODEL` and the provider's variables below |
 | `record` | a model server, written down for `replay` | the same as `live` |
 
-**A model you run yourself** is the default provider: any server that speaks the OpenAI-compatible chat API.
+**A model you run yourself** is the default provider (`LAB_MODEL_PROVIDER` empty or
+`openai-compatible`): any server that speaks the OpenAI-compatible chat API.
 
 ```sh
 export LAB_MODEL_MODE=live
