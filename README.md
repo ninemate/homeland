@@ -1,10 +1,10 @@
 # HOMELAND
 
 Security engineering case studies, each with a reproducible lab built from open-source components
-on synthetic data, and measured results. This is one engineer's public portfolio. It is not a
-platform to install, and not a copy or description of a live system.
+on synthetic data, and measured results. It is not a platform to install, nor a copy or description
+of a live system.
 
-**Today:** case study 1 is in progress. Its deterministic ban path and naive agent run and are tested in
+**Today:** case study 1 is in progress. Its deterministic ban path and naive agent are tested in
 CI; the designed agent is not built and there are no results yet. Case studies 2 to 4 are only planned.
 
 ## Start here
