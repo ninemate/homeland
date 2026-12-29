@@ -1,5 +1,5 @@
 site_name: HOMELAND
-site_description: A self-hosted, multi-site security platform from open source, documented as measured case studies.
+site_description: Security engineering case studies, each with a reproducible lab on synthetic data and measured results.
 strict: true
 theme:
   name: material

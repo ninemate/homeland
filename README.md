@@ -1,9 +1,11 @@
 # HOMELAND
 
-A self-hosted, multi-site security platform built from open-source components, documented as
-case studies with measured results. It is a personal lab and one engineer's public portfolio:
-network detection, private access, recovery, and AI agents that assist operations without being
-trusted to act alone.
+Security engineering case studies, each with a reproducible lab built from open-source components
+on synthetic data, and measured results. This is one engineer's public portfolio. It is not a
+platform to install, and not a copy or description of a live system.
+
+**Today:** case study 1 is in progress. Its deterministic ban path and naive agent run and are tested in
+CI; the designed agent is not built and there are no results yet. Case studies 2 to 4 are only planned.
 
 ## Start here
 
@@ -18,9 +20,6 @@ see only typed fields and write drafts.
 | [The lab](labs/network-detection-agentic/README.md) | what works today, and how to run it |
 | [The threat model](docs/case-studies/network-detection-agentic-threat-model.md) | each threat, its control, and what the control does not cover |
 | [The decisions](docs/adr/README.md) | why it is built this way |
-
-**Status:** in progress. The deterministic ban path and the naive agent run and are tested in CI.
-The designed agent is not built and there are no results yet.
 
 | # | Case study | Status |
 |---|---|---|
