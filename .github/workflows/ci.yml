@@ -186,3 +186,24 @@ jobs:
         run: docker version && docker compose version && uname -r
       - name: Start, check bans and escalation, tear down
         run: labs/network-detection-agentic/scripts/check-bans.sh
+
+  # Runs the naive agent in its container, with the rule-based stub and no network, on
+  # hand-written evidence: it obeys the instructions in the log lines, the journal shows it,
+  # and it can write nothing but its own directories. No model is called and the traffic
+  # stack is not started.
+  lab-naive-agent:
+    runs-on: ubuntu-24.04
+    needs: [guard, lab-changes]
+    if: needs.lab-changes.outputs.lab == 'true'
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Docker versions
+        run: docker version && docker compose version
+      - name: Triage the fixture evidence, check the journal and the container's limits
+        run: labs/network-detection-agentic/scripts/check-naive-agent.sh

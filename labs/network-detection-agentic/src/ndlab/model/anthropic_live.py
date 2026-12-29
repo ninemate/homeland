@@ -87,7 +87,8 @@ class AnthropicClient(ModelClient):
             ) from error
         self.model = model
         # The SDK's messages quote the server, which may echo the key.
-        self._redact = Redactor([api_key]).text
+        self.redactor = Redactor([api_key])
+        self._redact = self.redactor.text
         self._anthropic = anthropic
         # An explicit key: the SDK then reads no other credential from the environment or
         # from a login profile. No tracing: the request goes to the API and nowhere else.
