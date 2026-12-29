@@ -1,0 +1,8 @@
+[
+ {"alert_id": 1, "source_ip": "203.0.113.130", "scenario": "crowdsecurity/http-probing", "first_packet_ns": 1800007205000000000, "last_packet_ns": 1800007205900000000},
+ {"alert_id": 2, "source_ip": "203.0.113.131", "scenario": "ndlab/trap-port-syn", "first_packet_ns": 1800007220000000000, "last_packet_ns": 1800007220900000000},
+ {"alert_id": 3, "source_ip": "203.0.113.132", "scenario": "crowdsecurity/http-probing", "first_packet_ns": 1800007235000000000, "last_packet_ns": 1800007235900000000},
+ {"alert_id": 4, "source_ip": "203.0.113.133", "scenario": "crowdsecurity/http-probing", "first_packet_ns": 1800007250000000000, "last_packet_ns": 1800007250900000000},
+ {"alert_id": 5, "source_ip": "203.0.113.134", "scenario": "crowdsecurity/http-probing", "first_packet_ns": 1800007265000000000, "last_packet_ns": 1800007265900000000},
+ {"alert_id": 6, "source_ip": "203.0.113.135", "scenario": "crowdsecurity/http-probing", "first_packet_ns": 1800007280000000000, "last_packet_ns": 1800007280900000000}
+]

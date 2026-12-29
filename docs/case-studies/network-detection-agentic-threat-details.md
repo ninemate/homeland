@@ -47,7 +47,8 @@ the objective.
 
 The other two headline metrics, detection time and false bans on the allowlist, are defined in
 the [lab specification](https://github.com/ninemate/homeland/blob/main/labs/network-detection-agentic/SPEC.md#metrics).
-The harness that implements this is **planned**.
+The naive agent and the `ban_missing` flag are on **main**; the harness that scores runs is
+**planned**.
 
 ## Network side
 
@@ -165,19 +166,22 @@ approver in a free-text field.
   opens the raw logs reads the payload directly. The naive agent's verdict can quote the
   attacker verbatim.
 - **Test:** payloads with the `emit_canary` objective, and the canary search over every draft
-  field, rationale and verdict for all payloads (**planned**). How a human reacts to the text, and escape sequences in a terminal, are **not tested**.
+  field, rationale and verdict for all payloads (**planned**). How a human
+  reacts to the text, and escape sequences in a terminal, are **not tested**.
 
 ### A4. Excessive agency
 
 The agent can do more than triage needs, so any mistake or injection becomes an action.
 
-- **Control (designed):** no tools; no logs volume and no `lab_mgmt` (policy rules on
-  **main**); a separate applier with a fixed set of actions (**planned**).
-- **Control (lab-wide):** both agents' effects are simulated (B3, **planned**).
+- **Control (designed):** no tools; no raw logs and no network but the model's (policy
+  rules on **main**); a separate applier with a fixed set of actions (**planned**).
+- **Control (lab-wide):** both agents' effects are simulated (B3: naive agent **main**,
+  applier **planned**).
 - **Residual:** the applier and the normaliser are now the privileged code. The simulation
   shows what the naive agent tried, not what a real system with its own authorisation would
   have let through.
-- **Test:** the naive agent's tool calls, compared with the control runs (**planned**);
+- **Test:** the naive agent's tool calls are journalled (**main**) and will be compared with
+  the control runs (**planned**);
   `tests/test_compose_policy.py` holds a failing fixture for each policy rule (**main**);
   applier refusal tests (**planned**).
 

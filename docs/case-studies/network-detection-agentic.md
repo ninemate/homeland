@@ -4,8 +4,9 @@
 instruction written into those logs?**
 
 !!! info "Status: in progress, no results yet"
-    The edge ruleset, the 43 injection payloads and the model client are built. The web
-    server, CrowdSec, the sensors, both agents and the measurement are not. The
+    The edge ruleset, the 43 injection payloads, the model client and the naive agent are
+    built. The web server, CrowdSec, the sensors, the designed agent and the measurement are
+    not. The
     [lab README](https://github.com/ninemate/homeland/blob/main/labs/network-detection-agentic/README.md)
     keeps the current list and shows how to run what exists.
 

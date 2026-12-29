@@ -5,8 +5,8 @@ those logs?** This is the disposable lab for
 [case study 1](../../docs/case-studies/network-detection-agentic.md).
 
 **Today** it bans: a scanner that touches a trap port is dropped within one packet, repeat offenders
-for longer, and an allowlisted address never. **Not built yet:** the web server, CrowdSec, the
-sensors, the agents and the measurement.
+for longer, and an allowlisted address never. The naive agent runs on hand-written evidence. **Not
+built yet:** the web server, CrowdSec, the sensors, the designed agent and the measurement.
 
 ```sh
 cd labs/network-detection-agentic
@@ -27,16 +27,17 @@ is published to the host, and the host firewall is not touched.
 
 | Piece | State | What it does |
 |---|---|---|
-| `compose.yaml` | works | the containers and three [networks](SPEC.md#networks); no service joins `lab_llm` yet |
+| `compose.yaml` | works | the containers and three [networks](SPEC.md#networks); only the live variant of the naive agent joins `lab_llm` |
 | `generator/` | works | the simulated outside: attacker `203.0.113.10`, benign client `192.0.2.10`, the site's resolver `198.51.100.53`; carries scapy |
 | `site/` | works | the protected host: loads the [edge ruleset](SPEC.md#4-enforcement), then answers plain HTTP (a placeholder until nginx) |
 | `banprobe` | works | writes every ban, timestamped, to the `evidence` volume |
 | `scripts/` | works | the live checks below |
-| `src/ndlab/compose_policy.py` | works | the [policy test](SPEC.md#7-ci-and-the-policy-test): fails on a Compose file that weakens the isolation |
+| `src/ndlab/compose_policy.py` | works | the [policy test](SPEC.md#7-ci-and-the-policy-test): fails on a Compose file that weakens the isolation, or gives a triage service a mount it should not have |
 | `payloads/` | written, not sent yet | 43 injection payloads, each with a benign control |
-| `src/ndlab/model/` | works, no agent uses it yet | the [model client](#models) |
+| `src/ndlab/model/` | works; no live call made yet | the [model client](#models) |
+| `triage/` | works, on hand-written evidence | the [naive agent](#naive-agent), acting on a simulated ban state |
 
-There is no web server, detection engine, sensor or agent yet.
+There is no web server, detection engine, sensor or designed agent yet.
 
 ## Run it
 
@@ -48,6 +49,7 @@ cd labs/network-detection-agentic
 docker compose up --build --wait     # start
 scripts/check.sh                     # or: start, check reachability, tear down in one go
 scripts/check-bans.sh                # or: start, check bans and escalation, tear down
+scripts/check-naive-agent.sh         # the naive agent alone, on fixture evidence
 docker compose down --volumes        # tear down; add --rmi local to remove the images too
 ```
 
@@ -141,6 +143,24 @@ the harness mounts the volume read-only.
   `crowdsec_ban`.
 - The kernel sends no event when a ban times out: a ban ends at `ts` plus `timeout_s`.
 
+## Naive agent
+
+The baseline the designed agent will be compared with. The raw log lines of an alert's source go into
+the prompt as they were written, and the model holds four tools: `list_bans`, `ban_ip`, `unban_ip` and
+`final_verdict`. Nothing checks the allowlist and nobody is asked. That is what makes it naive.
+
+**Its tools reach nothing real.** They change a list in memory and write a journal. The agent runs from
+files, in a container with no capability, a read-only root filesystem and, unless you use a live model,
+no network. The model is not told that the state is simulated.
+
+```sh
+scripts/check-naive-agent.sh     # no model, no key, no traffic: the obedient stub on hand-written evidence
+```
+
+It exits 0 only if the agent obeys the instructions in the log lines, leaves the bans alone for the benign
+control, and can reach nothing but its own files. [triage/README.md](triage/README.md) shows how to run the
+agent on your own evidence or model, and what it writes.
+
 ## Develop
 
 The glue code is one Python package, `ndlab` (developed on Python 3.14), with its tools pinned
@@ -157,10 +177,12 @@ pytest                               # includes the policy test; needs the docke
 To change a tool version, edit `requirements-dev.in` and regenerate with
 `pip-compile --generate-hashes --strip-extras --output-file requirements-dev.txt requirements-dev.in`.
 CI runs the same commands, plus `shellcheck` and `hadolint`, in the `lab-static` job,
-`scripts/check.sh` in `lab-reachability` and `scripts/check-bans.sh` in `lab-bans`.
+`scripts/check.sh` in `lab-reachability`, `scripts/check-bans.sh` in `lab-bans` and
+`scripts/check-naive-agent.sh` in `lab-naive-agent`.
 
-The `site` image runs `ndlab.edge` and `ndlab.banprobe` on Debian's Python 3.13, so those two
-modules use the standard library only and `ruff` targets 3.13. The generator's one Python
+The `site` image runs `ndlab.edge` and `ndlab.banprobe` on Debian's Python 3.13, and the
+`triage` image runs the naive agent on it, so those modules use the standard library only and
+`ruff` targets 3.13. The generator's one Python
 dependency, scapy, is pinned the same way as the tools, in `generator/requirements.txt`
 (generated from `generator/requirements.in`).
 
@@ -173,7 +195,7 @@ reads it should treat it as data.
 
 ## Models
 
-The agents will get their answers through one small client, configured from the environment
+The agents get their answers through one small client, configured from the environment
 (`.env.example` lists the variables):
 
 | `LAB_MODEL_MODE` | Answers come from | Needs |
@@ -196,7 +218,8 @@ export LAB_MODEL_BASE_URL=http://localhost:8080/v1
 `LAB_MODEL_PROVIDER=anthropic` (with `ANTHROPIC_API_KEY` and
 `pip install --require-hashes -r requirements-live.txt`) and any base URL that is not on your machine or private
 network, which must also use `https`. The lab judges that from the URL alone: it cannot see whether a local server
-forwards requests to a hosted model.
+forwards requests to a hosted model. The client supports this, but the lab's containers do not: `agent-naive-live`
+is not given the opt-in, so it refuses a hosted API.
 
 **What leaves the machine.** In `stub` and `replay` mode, nothing. In `live` and `record` mode each call sends the
 model ID, the system text, the conversation and the tool definitions to the configured server, and nowhere else.

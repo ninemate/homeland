@@ -19,8 +19,8 @@ see only typed fields and write drafts.
 | [The threat model](docs/case-studies/network-detection-agentic-threat-model.md) | each threat, its control, and what the control does not cover |
 | [The decisions](docs/adr/README.md) | why it is built this way |
 
-**Status:** in progress. The deterministic ban path at the network edge runs and is tested in
-CI. The agents are not built and there are no results yet.
+**Status:** in progress. The deterministic ban path and the naive agent run and are tested in CI.
+The designed agent is not built and there are no results yet.
 
 | # | Case study | Status |
 |---|---|---|

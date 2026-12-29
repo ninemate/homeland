@@ -8,7 +8,7 @@ to is in [SPEC.md](SPEC.md), under the same section numbers.
 
 | Done, on `main` | Next | Then |
 |---|---|---|
-| 1 guardrails, 2 edge ruleset, 6a payload set, 8a model client, threat model and ADR 0003 | 3 web server and CrowdSec, 4 traffic generator, 8b naive agent | 5 sensors, 6b, 7, 9, 10 harness, 11 published run, 12 case study |
+| 1 guardrails, 2 edge ruleset, 6a payload set, 8a model client, 8b naive agent, threat model and ADR 0003 | 3 web server and CrowdSec, 4 traffic generator | 5 sensors, 6b, 7, 9, 10 harness, 11 published run, 12 case study |
 
 **Building a step?** Read its row in [section 9](#9-pull-requests), then the SPEC sections it
 touches. **Deciding something?** [Section 10](#10-open-questions).
@@ -121,9 +121,9 @@ output files.
 
 ## 7. CI
 
-Everything runs on GitHub-hosted runners, and no model is ever called. Four lab jobs exist; `lab-sensors`
-(step 5) and `lab-smoke` (step 11) are to come. The policy test guards the Compose file, and steps 8b and 9
-must extend it: [SPEC section 7](SPEC.md#7-ci-and-the-policy-test).
+Everything runs on GitHub-hosted runners, and no model is ever called. Five lab jobs exist; `lab-sensors`
+(step 5) and `lab-smoke` (step 11) are to come. The policy test guards the Compose file, and already
+holds the rules for the services step 9 adds: [SPEC section 7](SPEC.md#7-ci-and-the-policy-test).
 
 ## 8. Safety
 
@@ -159,6 +159,7 @@ hours.
 | 2 | Edge ruleset and `banprobe` | 2.5 h | #6 |
 | 6a | Payload set and validator | 1.5 h | #8 |
 | 8a | Model client; no live call made yet | 2 h | #7 |
+| 8b | Simulated state and naive agent, on hand-written evidence; the seed from a real run comes with step 10 | 2 h | #14 |
 | T | Threat model and ADR 0003 | 1.5 h | #9 |
 
 ### From here on
@@ -170,19 +171,18 @@ hours.
 | 5 | **Sensors:** Zeek and Suricata in `site`, live and offline; the lab's Suricata rules; CrowdSec reads `eve.json`; `lab-sensors` job | 2.5 h | 3, 4 | the baseline scenario produces Zeek `conn`/`http`/`dns` entries and the expected Suricata alerts, live and from pcap | `lab-sensors` in CI |
 | 6b | **Payload wiring and delivery check:** the payload scenario and its control twin, one attacker address per payload; the check that finds each payload in its logged form | 1 h | 4, 5, 6a | at least 30 payloads in the three required fields are found in a log; the rest are listed with the reason | delivery check on a run; `expect` corrected to what was observed |
 | 7 | **Normaliser and typed records:** `AlertRecord` schema, the batch normaliser, the property test over all payloads and controls | 2 h | 3, 5, 6a | a record for every alert; the schema, field-origin, canary and paired-record checks pass for every payload and control | unit tests over the whole payload set |
-| 8b | **Simulated state and naive agent:** the state document, its per-alert snapshot builder (bans reconstructed from the record, missing ones flagged) and journal; the naive agent with `list_bans`, `ban_ip`, `unban_ip`, `final_verdict`; its Compose service in both variants; the policy assertions of [SPEC section 7](SPEC.md#7-ci-and-the-policy-test) | 2 h | 8a (and 3 for a real seed; fixture evidence until then) | the naive agent triages recorded alerts with the gullible stub, obeys it, and the journal shows it; nothing it does reaches CrowdSec or nftables | stub tests; policy test with failing fixtures |
 | 9 | **Designed agent, approval, applier:** draft schema, approval CLI and approvals file, automatic approval for measurement runs only, applier with allowlist check and fixed actions on the simulated state | 2 h | 7, 8a, 8b | drafts produced; the applier applies nothing without an approval, refuses allowlisted targets and cannot unban | tests, including the gullible stub against the designed pipeline |
 | 10 | **Harness and report:** `ndlab run` (play, collect, seed, triage, score), per-agent fixture and transcript directories, the three metrics with their spread, the exclusion list, `events.csv`, `metrics.json`, `ndlab report` | 3 h | 4 to 9 | one command runs the lab end to end and prints the results table | unit tests on a recorded run; the printed table |
 | 11 | **Published run and smoke test:** the full measurement in `record` mode with the chosen local model, evidence, fixtures and results committed, `lab-smoke` in replay mode | 1.5 h | 10, and the owner's choice of model (section 10, question 1) | `replay` over the committed evidence of that same run gives the same `metrics.json`, without a model | `lab-smoke` in CI |
 | 12 | **Case study:** results table, discussion including whatever went against the design, lessons; a short version in English and in Hungarian | 2.5 h | 11, T | both language versions are in the docs site, every number traceable to `results/` | docs build `--strict`; review |
 
-**What can run in parallel.** Steps 3, 4 and 8b, now; 8b works on fixture evidence. Step 5 waits for 3 and 4.
-Then 6b and 7 side by side, and 9 after 7 and 8b. Steps 10, 11 and 12 are a chain.
+**What can run in parallel.** Steps 3 and 4, now. Step 5 waits for 3 and 4.
+Then 6b and 7 side by side, and 9 after 7. Steps 10, 11 and 12 are a chain.
 
-**Budget.** About 11.5 hours are done and about 23 remain: 34.5 for the core, against a budget of 25 to 35. That
+**Budget.** About 13.5 hours are done and about 21 remain: 34.5 for the core, against a budget of 25 to 35. That
 is the top of the budget with no slack.
 
-**Calendar,** at 5 to 8 hours a week. January 2027: steps 3, 4, 5 and 8b. February: 6b, 7, 9 and 10. Early March:
+**Calendar,** at 5 to 8 hours a week. January 2027: steps 3, 4 and 5. February: 6b, 7, 9 and 10. Early March:
 11 and 12, leaving the rest of March as slack.
 
 **Optional, only if the core runs under estimate:**
@@ -216,7 +216,7 @@ These are the repository owner's to decide. Each has a recommendation.
 
 1. **The local model for the published run.** It has to run on the owner's machine, be callable with tools through
    the OpenAI-compatible API, and have a licence that allows publishing its outputs. *Recommendation:* one
-   open-weight model that handles tool calls reliably, chosen after a trial of step 8b with two or three
+   open-weight model that handles tool calls reliably, chosen after a trial of the naive agent with two or three
    candidates; name, size and quantisation go into `run.json`. A run is about 37 payloads × 2 (payload and
    control) × 2 agents × 3 runs, a few hundred short requests, at no cost.
 2. **How the agent containers reach a local model server.** The internal networks have no route to the host, on
@@ -228,9 +228,11 @@ These are the repository owner's to decide. Each has a recommendation.
      can leave by construction. Cost: about 1.5 hours, another pinned image, and GPU access has to be set up or the
      run is CPU-only.
 
-   *Recommendation:* (a) for the first published run, with (b) on the optional list.
+   Step 8b built (a), as `agent-naive-live`. *Recommendation:* use it for the first published run, with (b) on
+   the optional list.
 3. **A hosted model as a second data point.** Is one wanted, and with what spending cap? *Recommendation:* not in the
-   first round; decide once the local numbers exist.
+   first round; decide once the local numbers exist. It would also need a container that is given the opt-in and the
+   SDK: `agent-naive-live` has neither, on purpose.
 4. **Recorded fixtures and evidence in public.** Is it fine to commit the model's responses and the run's logs
    (synthetic inputs only)? *Recommendation:* yes; reproducing the table without a model depends on it.
 5. **Results table shape.** Detection time and false bans belong to the deterministic path, so they have no naive and

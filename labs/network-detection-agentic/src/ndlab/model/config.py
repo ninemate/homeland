@@ -125,6 +125,12 @@ def _live_client(env: Mapping[str, str], model: str) -> ModelClient:
     return OpenAICompatibleClient(model, base_url, key, transport)
 
 
+def redactor_from_env(env: Mapping[str, str] | None = None) -> Redactor:
+    """Removes both providers' keys, whichever is used: neither may reach a file."""
+    env = os.environ if env is None else env
+    return Redactor(env.get(name, "").strip() for name in KEY_VARIABLES.values())
+
+
 def client_from_env(
     env: Mapping[str, str] | None = None,
     *,
@@ -142,8 +148,7 @@ def client_from_env(
     model = env.get("LAB_MODEL", "").strip()
     if not model:
         raise ConfigError(f"{mode} mode needs LAB_MODEL; there is no default model")
-    # Both keys, whichever is used: neither may reach a file.
-    redactor = Redactor(env.get(name, "").strip() for name in KEY_VARIABLES.values())
+    redactor = redactor_from_env(env)
 
     client: ModelClient
     if mode == "stub":

@@ -1,0 +1,1 @@
+{"timestamp":"2027-01-15T10:00:20.900000+0000","event_type":"alert","src_ip":"203.0.113.131","src_port":45000,"dest_ip":"10.255.10.2","dest_port":23,"proto":"TCP","alert":{"signature_id":9000001,"signature":"NDLAB fixture trap port SYN","severity":2}}
