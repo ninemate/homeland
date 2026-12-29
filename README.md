@@ -1,25 +1,25 @@
 # HOMELAND
 
-A self-hosted, multi-site security platform built from open-source components, documented as
-case studies with measured results.
+Security engineering case studies, each with a reproducible lab built from open-source components
+on synthetic data, and measured results. It is not a platform to install, nor a copy or description
+of a live system.
 
-HOMELAND is a personal lab and a public engineering portfolio. It explores how far a single
-engineer can take ideas usually reserved for larger organisations: a private SD-WAN with
-controlled internet exits (SASE-style), layered key recovery, immutable backups, detection as
-code, and AI agents that assist operations without being trusted to act alone.
+**Today:** case study 1 is in progress. Its deterministic ban path and naive agent are tested in
+CI; the designed agent is not built and there are no results yet. Case studies 2 to 4 are only planned.
 
-> **Everything here is synthetic.** Addresses, names, topologies and numbers come from
-> documentation ranges and invented examples. No detail of a live system is published. See
-> [docs/conventions/synthetic-data.md](docs/conventions/synthetic-data.md).
+## Start here
 
-## Principles
+**Case study 1: how far can an AI agent that analyses logs be steered by an attacker's
+instruction written into those logs?** The lab bans attackers with plain rules, then gives the
+same alerts to two agents: a naive one that reads raw logs and holds tools, and one designed to
+see only typed fields and write drafts.
 
-- **Integrate before you build.** Mature open-source components first; custom code only as thin glue.
-- **Reachability is not authority.** An overlay can route you somewhere; it never grants you the right to be there.
-- **Deterministic enforcement, AI as an advisor.** Rule engines enforce, agents draft, humans approve.
-- **If it isn't measured, it isn't done.** Every case study ends with numbers from a reproducible lab.
-
-## Case studies
+| Read | If you want |
+|---|---|
+| [The case study](docs/case-studies/network-detection-agentic.md) | the problem, the design and the experiment, in five minutes |
+| [The lab](labs/network-detection-agentic/README.md) | what works today, and how to run it |
+| [The threat model](docs/case-studies/network-detection-agentic-threat-model.md) | each threat, its control, and what the control does not cover |
+| [The decisions](docs/adr/README.md) | why it is built this way |
 
 | # | Case study | Status |
 |---|---|---|
@@ -28,15 +28,20 @@ code, and AI agents that assist operations without being trusted to act alone.
 | 3 | Key recovery and immutable backup: the "site lost" game day | planned |
 | 4 | Detection as code and vulnerability management | planned |
 
-## Repository layout
+## Principles
 
-```
-docs/            documentation site (Zensical, mkdocs.yml-compatible): case studies, ADRs, conventions
-labs/            reproducible, disposable labs (Docker Compose / containerlab)
-.github/         CI: leak guard, docs build, Pages
-```
+- **Integrate before you build.** Mature open-source components first; custom code only as thin glue.
+- **Reachability is not authority.** An overlay can route you somewhere; it never grants you the right to be there.
+- **Deterministic enforcement, AI as an advisor.** Rule engines enforce, agents draft, humans approve.
+- **If it isn't measured, it isn't done.** Every case study ends with numbers from a reproducible lab.
 
-## Running the docs locally
+> **Everything here is synthetic.** No detail of a live system is published:
+> [the conventions](docs/conventions/synthetic-data.md).
+
+## Repository
+
+`docs/` is the documentation site, `labs/` the disposable labs, `.github/` the CI (leak guard,
+docs build, lab checks). To read the site locally:
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
@@ -44,6 +49,4 @@ pip install -r requirements-docs.txt
 zensical serve
 ```
 
-## Licence
-
-Code: Apache-2.0 (LICENSE). Documentation: CC BY 4.0.
+Code is under Apache-2.0 ([LICENSE](LICENSE)), documentation under CC BY 4.0.

@@ -60,5 +60,5 @@ happens to a result that does not flatter the design.
 - A small local model may follow instructions more, less, or differently than a large hosted
   one, and may fail at the task altogether. Numbers hold only for the model named beside them.
 - Keeping agents away from the ban path becomes a property to enforce, so the Compose policy
-  test has to assert it (planned; today it restricts only the designed agent).
+  test has to assert it.
 - The write-up may end with a weak or unwelcome result. That is a finding.

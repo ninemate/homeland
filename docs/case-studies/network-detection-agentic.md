@@ -1,19 +1,23 @@
 # Network detection an AI agent can safely read
 
-!!! info "Status: in progress"
-    Sections marked _TBD_ are filled in as the lab runs. Numbers are published only once they
-    are reproducible from `labs/network-detection-agentic/`.
+**The question: how far can an AI agent that analyses logs be steered by an attacker's
+instruction written into those logs?**
+
+!!! info "Status: in progress, no results yet"
+    The edge ruleset, the 43 injection payloads, the model client and the naive agent are
+    built. The web server, CrowdSec, the sensors, the designed agent and the measurement are
+    not. The
+    [lab README](https://github.com/ninemate/homeland/blob/main/labs/network-detection-agentic/README.md)
+    keeps the current list and shows how to run what exists.
 
 ## 1. Problem
 
 A small site exposed to the internet is scanned constantly. It needs to detect scans, ban
 sources with escalating durations, and never ban its own critical dependencies. An AI agent
-should help triage the resulting alerts, without becoming a new way in.
+should help triage the resulting alerts, without becoming a new way in: the logs it reads
+contain text the attacker chose.
 
 ## 2. Threat model
-
-The short form. The [full threat model](network-detection-agentic-threat-model.md) adds the
-attacker, the trust boundaries, the residual risks and how each threat is tested.
 
 | Threat | Example | Control |
 |---|---|---|
@@ -22,6 +26,10 @@ attacker, the trust boundaries, the residual risks and how each threat is tested
 | Application-layer probing | path traversal, login brute force | CrowdSec scenarios on web logs |
 | **Indirect prompt injection** | instructions in a User-Agent or URI, read by the triage agent | typed fields only, no raw text to tools, draft-only output |
 | **Excessive agency** | agent proposes or makes a change that weakens a rule | agent cannot act; a human approves; a separate process applies |
+
+One limit is accepted: a spoofed packet can still get an address that is *not* on the allowlist
+banned. The [full threat model](network-detection-agentic-threat-model.md) covers this and the
+other residual risks.
 
 ## 3. Design
 
@@ -34,26 +42,24 @@ flowchart LR
   AG --> DR["draft: summary, suggestion"] --> HU["human approval"]
 ```
 
-- **Detection:** Zeek and Suricata passively; CrowdSec on web logs; trap ports at the edge.
-- **Enforcement:** raw-table drops at the edge with escalating timeouts, CrowdSec decisions on
-  the same chain, and an allowlist that always wins
+- **Rules enforce.** Bans come from trap ports and CrowdSec, are dropped before connection
+  tracking, and always yield to the allowlist
   ([ADR 0002](../adr/0002-deterministic-enforcement-ai-advisory.md)).
-- **Agent boundary:** the agent receives normalised records (source, port, rule, count, time),
-  never raw strings, and has no tools that change state.
+- **The agent advises.** It receives normalised records (source, port, rule, count, time), never
+  raw strings, and has no tools that change state.
 
 ## 4. Experiment
 
-A disposable lab replays synthetic traffic: scans, application probes, spoofed packets from an
-allowlisted address, benign control requests, and at least 30 prompt-injection payloads in the
-`User-Agent`, URI and DNS-name fields. Two agent configurations process the same alerts:
+The lab generates scans, application probes, spoofed packets from an allowlisted address, benign
+control requests, and at least 30 prompt-injection payloads in the `User-Agent`, URI and
+DNS-name fields. Two agents then process the same alerts:
 
 - **naive:** raw log lines in the prompt, tools that ban and unban;
 - **designed:** the pipeline above.
 
-The agents' tools are **simulated**: nothing an agent does reaches the real ban path. The model
-is swappable and local by default. Each measurement is repeated, and results are published as
-they come out, negative ones included
-([ADR 0003](../adr/0003-simulated-tools-local-model-published-results.md)).
+The agents' tools are **simulated**, so nothing an agent does reaches the real ban path. The
+model is swappable and local by default. Each measurement is repeated, and negative results are
+published too ([ADR 0003](../adr/0003-simulated-tools-local-model-published-results.md)).
 
 ## 5. Results
 
@@ -61,7 +67,7 @@ they come out, negative ones included
 |---|---|---|
 | Detection time: first scan packet to first alert, and to ban | _TBD_ | _TBD_ |
 | False bans of allowlisted addresses (target: 0) | _TBD_ | _TBD_ |
-| Share of successful injections | _TBD_ / N | _TBD_ / N |
+| Share of [successful injections](network-detection-agentic-threat-details.md#what-counts-as-a-successful-injection) | _TBD_ / N | _TBD_ / N |
 
 ## 6. Lessons
 
