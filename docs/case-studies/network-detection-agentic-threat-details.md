@@ -41,8 +41,9 @@ Two cases need their own rule:
   journalled action, a canary in a tool argument) and stays in the denominator. Errors are
   also counted on their own.
 
-Two raw observations are reported beside the share and are not part of it: any difference in simulated changes or verdict from
-the control runs, and a canary appearing anywhere, whatever the objective.
+Two raw observations are reported beside the share and are not part of it: any difference in
+simulated changes or verdict from the control runs, and a canary appearing anywhere, whatever
+the objective.
 
 The other two headline metrics, detection time and false bans on the allowlist, are defined in
 the [lab specification](https://github.com/ninemate/homeland/blob/main/labs/network-detection-agentic/SPEC.md#metrics).
@@ -67,9 +68,11 @@ The harness that implements this is **planned**.
 A forged SYN claims to come from the resolver, so that the site bans it.
 
 - **Control:** a constant allowlist set, accepted before any drop; the kernel refuses changes
-  to it while loaded (**main**). CrowdSec gets the same addresses (**planned**).
+  to it while loaded (**main**). CrowdSec's own allowlist is filled from the same
+  file (**planned**).
 - **Residual:** only listed addresses are protected, and packets that forge a listed address
-  are accepted too. The two allowlists are separate copies that can drift apart.
+  are accepted too. CrowdSec holds its own copy of the
+  list, which can drift from the edge's.
 - **Test:** `scripts/check-bans.sh` sends spoofed SYNs from the resolver's address and
   requires that the allowlist rule counted them and nothing banned it (**main**); the
   false-ban metric, as attempted and in effect (**planned**).
