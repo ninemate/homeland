@@ -444,7 +444,27 @@ def _state_behind_a_volume(model: Model) -> None:
     model["services"]["web"]["volumes"].append(_volume("innocent"))
 
 
+def _file_behind(kind: str, file: str) -> Callable[[Model], None]:
+    """The web server is given a file through a top-level config or secret."""
+
+    def mutate(model: Model) -> None:
+        model[kind] = {"innocent": {"name": "ndlab_innocent", "file": file}}
+        model["services"]["web"][kind] = [{"source": "innocent", "target": "/innocent"}]
+
+    return mutate
+
+
 FORBIDDEN += _triage_cases()
+FORBIDDEN += [
+    (
+        f"web reads {file} through {kind}",
+        _file_behind(kind, f"{RUN}/{file}"),
+        "traffic-mounts-triage",
+        "web",
+    )
+    for kind in ("configs", "secrets")
+    for file in ("sim/agent-naive/run-1/alert-0001/result.json", "drafts/draft-0001.json")
+]
 FORBIDDEN.append(
     (
         "web mounts the simulated state through a named volume",
@@ -466,6 +486,35 @@ def test_forbidden_case_is_caught(mutate: Callable[[Model], None], rule: str, su
     violations = compose_policy.check(model)
 
     assert (rule, subject) in {(found.rule, found.subject) for found in violations}, violations
+
+
+@pytest.mark.parametrize("kind", ["configs", "secrets"])
+def test_a_config_or_secret_from_elsewhere_is_allowed(kind: str) -> None:
+    model = compliant_model()
+    _file_behind(kind, "/srv/ndlab/web/extra.conf")(model)
+
+    assert compose_policy.check(model) == []
+
+
+@pytest.mark.parametrize("kind", ["configs", "secrets"])
+def test_compose_resolves_a_config_or_secret_the_way_the_rule_reads_it(
+    kind: str, tmp_path: Path
+) -> None:
+    """The rule on Compose's own output, not only on a model written by hand."""
+    state = "sim/agent-naive/run-1/alert-0001/result.json"
+    overlay = tmp_path / "overlay.compose.yaml"
+    overlay.write_text(
+        json.dumps(
+            {
+                "services": {"site": {kind: ["innocent"]}},
+                kind: {"innocent": {"file": f"{RUN}/{state}"}},
+            }
+        )
+    )
+    model = resolved_model(COMPOSE_FILE, overlay, environment={"LAB_RUN_DIR": RUN})
+
+    found = {(violation.rule, violation.subject) for violation in compose_policy.check(model)}
+    assert found == {("traffic-mounts-triage", "site")}
 
 
 def test_every_rule_has_a_failing_fixture() -> None:

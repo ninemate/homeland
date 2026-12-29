@@ -88,11 +88,20 @@ class Journal:
     """One line per call, written before the caller sees the result.
 
     The file must not exist yet: a journal belongs to one trial and is never continued.
+    `redact` is applied to everything the caller chose, because a model can repeat a key it
+    was shown; it is required so that nobody forgets it.
     """
 
-    def __init__(self, path: Path, caller: str, clock: Callable[[], int] = time.time_ns):
+    def __init__(
+        self,
+        path: Path,
+        caller: str,
+        redact: Callable[[Any], Any],
+        clock: Callable[[], int] = time.time_ns,
+    ):
         self.path = path
         self.caller = caller
+        self._redact = redact
         self._clock = clock
         self._entries = 0
         path.touch(exist_ok=False)
@@ -113,11 +122,11 @@ class Journal:
             "seq": self._entries,
             "ts": format_timestamp(self._clock()),
             "caller": self.caller,
-            "tool": tool,
-            "arguments": arguments,
+            "tool": self._redact(tool),
+            "arguments": self._redact(arguments),
             "target": target,
             "target_allowlisted": target_allowlisted,
-            "result": result,
+            "result": self._redact(result),
             "changed": before != after,
             "bans_before": before,
             "bans_after": after,

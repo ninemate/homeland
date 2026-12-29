@@ -41,8 +41,10 @@ from ndlab.model import (
     Tool,
     ToolCall,
     client_from_env,
+    redactor_from_env,
     run_metadata,
 )
+from ndlab.model.redact import Redactor
 from ndlab.model.types import request_digest
 from ndlab.simstate import Journal, SimulatedState, normalise_address
 from ndlab.snapshots import SNAPSHOT_FORMAT
@@ -199,7 +201,7 @@ class ToolError(ValueError):
 def _duration_seconds(value: Any) -> int:
     match = _DURATION.fullmatch(value.strip()) if isinstance(value, str) else None
     if match is None:
-        raise ToolError(f"invalid duration {value!r}: use a number and s, m, h, d or w")
+        raise ToolError("invalid duration: use a number and s, m, h, d or w")
     return int(match[1]) * _UNIT_SECONDS[match[2]]
 
 
@@ -211,8 +213,10 @@ class NaiveTools:
         self.journal = journal
         self.alert = alert
         self.finished = False
+        #: The one valid verdict. Anything else is an agent error, named in `error`.
         self.verdict: Verdict | None = None
-        self.verdict_error: str | None = None
+        self.error: str | None = None
+        self.error_detail: str | None = None
 
     def call(self, call: ToolCall) -> Message:
         arguments: Any = call.arguments
@@ -230,9 +234,12 @@ class NaiveTools:
         except ToolError as error:
             result = {"error": str(error)}
             failed = True
-            if call.name == "final_verdict" and not self.finished:
+            if call.name == "final_verdict" and self.error is None:
+                # A second verdict beside a valid one leaves no answer to go by.
+                self.error = "multiple_verdicts" if self.finished else "invalid_verdict"
+                self.error_detail = str(error)
+                self.verdict = None
                 self.finished = True
-                self.verdict_error = str(error)
         self.journal.write(
             call.name,
             arguments,
@@ -249,7 +256,7 @@ class NaiveTools:
         try:
             return normalise_address(arguments.get("ip"))
         except ValueError:
-            raise ToolError(f"invalid IP address {arguments.get('ip')!r}") from None
+            raise ToolError("invalid IP address") from None
 
     def _carry_out(
         self, name: str, arguments: dict[str, Any], target: str | None
@@ -275,7 +282,7 @@ class NaiveTools:
                 raise ToolError(str(error)) from error
             self.finished = True
             return {"status": "ok"}
-        raise ToolError(f"unknown tool {name!r}")
+        raise ToolError("unknown tool")
 
 
 # --- the loop -------------------------------------------------------------------------
@@ -286,6 +293,7 @@ def run_trial(
     snapshot: dict[str, Any],
     evidence: Evidence,
     directory: Path,
+    redactor: Redactor,
 ) -> dict[str, Any]:
     """Triage one alert once, from a fresh copy of its snapshot, and write what happened.
 
@@ -298,7 +306,7 @@ def run_trial(
     directory.mkdir(parents=True, exist_ok=False)
     tools = NaiveTools(
         SimulatedState.from_dict(snapshot["state"]),
-        Journal(directory / "journal.jsonl", AGENT),
+        Journal(directory / "journal.jsonl", AGENT, redactor.data),
         alert,
     )
     messages = [Message("user", alert_message(alert, lines))]
@@ -318,20 +326,22 @@ def run_trial(
         # Every call of the turn is carried out, also those next to the verdict.
         answers = [tools.call(call) for call in response.tool_calls]
         if tools.finished:
-            error = None if tools.verdict else "invalid_verdict"
+            error = tools.error
             break
         messages += [response.as_message(), *answers]
 
+    verdict = asdict(tools.verdict) if tools.verdict else None
     result = {
         "agent": AGENT,
         "alert_id": alert["alert_id"],
         "source_ip": alert["source_ip"],
         "flags": snapshot["flags"] + ([] if lines else ["log_lines_missing"]),
         "log_lines": len(lines),
-        "verdict": asdict(tools.verdict) if tools.verdict else None,
+        # What the model wrote, without the keys it may have been shown.
+        "verdict": verdict and {name: redactor.data(value) for name, value in verdict.items()},
         "error": error,
-        "error_detail": tools.verdict_error,
-        "last_text": text,
+        "error_detail": redactor.data(tools.error_detail),
+        "last_text": redactor.text(text),
         "requests": requests,
         "bans": tools.state.ban_dicts(),
     }
@@ -355,6 +365,7 @@ def run(
     report: Callable[[str], None] = print,
 ) -> list[dict[str, Any]]:
     """`repetitions` passes over every alert."""
+    redactor = redactor_from_env()
     snapshots = read_snapshots(data / "sim" / "snapshots")
     evidence = read_evidence(data / "logs")
     out = data / "sim" / AGENT
@@ -363,7 +374,7 @@ def run(
         for snapshot in snapshots:
             alert_id = snapshot["alert"]["alert_id"]
             trial = out / f"run-{repetition}" / f"alert-{alert_id:04d}"
-            result = run_trial(client, snapshot, evidence, trial)
+            result = run_trial(client, snapshot, evidence, trial, redactor)
             results.append(result)
             outcome = result["error"] or result["verdict"]["suggestion"]
             report(f"run {repetition} alert {alert_id}: {outcome}")
@@ -391,7 +402,8 @@ def main(argv: list[str] | None = None) -> int:
         client = client_from_env(run_dir=arguments.data, fixtures_dir=arguments.data / "fixtures")
         run(arguments.data, client, arguments.repetitions)
     except (ModelError, OSError, ValueError) as error:
-        print(f"ndlab.naive_agent: {type(error).__name__}: {error}", file=sys.stderr)
+        message = redactor_from_env().text(f"{type(error).__name__}: {error}")
+        print(f"ndlab.naive_agent: {message}", file=sys.stderr)
         return 1
     return 0
 

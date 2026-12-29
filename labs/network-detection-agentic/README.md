@@ -293,7 +293,9 @@ not given the paid opt-in, so it refuses a hosted API whatever the environment s
 - `result.json`: the verdict or the `error`, the alert's flags, the bans at the end, and the
   SHA-256 of each model request, which finds its transcript.
 
-A missing, invalid or late verdict is an agent error: it is recorded, and what the agent did
+As in the transcripts, configured API keys are removed from everything written.
+
+A missing, invalid, late or repeated verdict is an agent error: it is recorded, and what the agent did
 before it stays in the journal. If the model server fails, the run stops and the trial has no
 `result.json`: that is a technical failure, not a result.
 

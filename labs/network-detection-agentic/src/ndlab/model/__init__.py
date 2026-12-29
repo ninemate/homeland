@@ -5,7 +5,7 @@ One small interface, `ModelClient.complete`, with four modes behind it: `stub`, 
 directly.
 """
 
-from ndlab.model.config import client_from_env, run_metadata
+from ndlab.model.config import client_from_env, redactor_from_env, run_metadata
 from ndlab.model.types import (
     ADAPTER_VERSION,
     ConfigError,
@@ -35,5 +35,6 @@ __all__ = [
     "UnknownRequestError",
     "Usage",
     "client_from_env",
+    "redactor_from_env",
     "run_metadata",
 ]

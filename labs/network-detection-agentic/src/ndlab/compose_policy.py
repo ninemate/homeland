@@ -12,6 +12,7 @@ overrides and profiles are already applied when the rules run.
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
@@ -151,7 +152,7 @@ def check(config: dict[str, Any]) -> list[Violation]:
         violations += _check_network(name, network or {})
     for name, service in sorted(services.items()):
         violations += _check_service(name, service or {}, services)
-    violations += _check_triage(services, config.get("volumes") or {})
+    violations += _check_triage(services, config)
     return violations
 
 
@@ -340,7 +341,7 @@ def _capability(value: str) -> str:
     return str(value).upper().removeprefix("CAP_")
 
 
-def _check_triage(services: dict[str, Any], volumes: dict[str, Any]) -> list[Violation]:
+def _check_triage(services: dict[str, Any], config: dict[str, Any]) -> list[Violation]:
     """PLAN.md section 7: what the agents, the applier and the normaliser may reach."""
     found: list[Violation] = []
     run_directories: set[PurePosixPath] = set()
@@ -376,9 +377,8 @@ def _check_triage(services: dict[str, Any], volumes: dict[str, Any]) -> list[Vio
             Violation("triage-run-directory", "services", f"more than one run directory: {listed}")
         )
     for name in sorted(services.keys() - TRIAGE_MOUNTS.keys()):
-        for volume in (services[name] or {}).get("volumes") or []:
-            path = _host_path(volume, volumes)
-            if path and any(
+        for path in _host_paths(services[name] or {}, config):
+            if any(
                 path == run or path in run.parents or run in path.parents for run in run_directories
             ):
                 found.append(
@@ -427,12 +427,21 @@ def _triage_directory(name: str, volume: dict[str, Any]) -> str | None:
     return next((area for area in TRIAGE_MOUNTS[name] if source.endswith(f"/{area}")), None)
 
 
-def _host_path(volume: dict[str, Any], volumes: dict[str, Any]) -> PurePosixPath | None:
-    """The host path behind a mount, also behind a named volume that is really a bind."""
-    source = volume.get("source")
-    if volume.get("type") == "volume":
-        options = (volumes.get(source) or {}).get("driver_opts") or {}
-        source = options.get("device")
-    if not isinstance(source, str) or not source.startswith("/"):
-        return None
-    return PurePosixPath(source)
+def _host_paths(service: dict[str, Any], config: dict[str, Any]) -> Iterator[PurePosixPath]:
+    """Every host path a service can read: bind mounts, named volumes that are really binds,
+    and the files behind configs and secrets, which Compose mounts into the container too.
+    """
+    sources: list[Any] = []
+    for volume in service.get("volumes") or []:
+        source = volume.get("source")
+        if volume.get("type") == "volume":
+            declared = (config.get("volumes") or {}).get(source) or {}
+            source = (declared.get("driver_opts") or {}).get("device")
+        sources.append(source)
+    for kind in ("configs", "secrets"):
+        for reference in service.get(kind) or []:
+            declared = (config.get(kind) or {}).get(reference.get("source")) or {}
+            sources.append(declared.get("file"))
+    for source in sources:
+        if isinstance(source, str) and source.startswith("/"):
+            yield PurePosixPath(source)

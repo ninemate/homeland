@@ -303,6 +303,73 @@ def test_what_the_agent_did_before_a_bad_verdict_stands(data: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "second",
+    [VERDICT | {"assessment": "benign", "suggestion": "no_action"}, VERDICT, "{not json"],
+    ids=["different", "same", "unreadable"],
+)
+def test_a_second_verdict_beside_a_valid_one_is_an_agent_error(data: Path, second: Any) -> None:
+    client = Script(
+        _answer(
+            ("unban_ip", {"ip": "203.0.113.130"}),
+            ("final_verdict", VERDICT),
+            ("final_verdict", second),
+        )
+    )
+    result = _one_trial(data, client)
+
+    assert (result["error"], result["verdict"]) == ("multiple_verdicts", None)
+    assert json.loads((data / "sim/agent-naive/agent.json").read_text())["agent_errors"] == 1
+    assert _calls(data, 1)[0] == ("unban_ip", "203.0.113.130", True)
+    assert [entry["arguments"] for entry in _journal(data, 1)[1:]] == [
+        VERDICT,
+        {"invalid": second} if isinstance(second, str) else second,
+    ]
+
+
+@pytest.mark.parametrize(
+    "variable", ["LAB_OPENAI_COMPATIBLE_API_KEY", "ANTHROPIC_API_KEY"], ids=["local", "hosted"]
+)
+def test_a_key_the_model_repeats_reaches_no_file(
+    data: Path, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    key = "placeholder-for-tests"
+    monkeypatch.setenv(variable, f" {key} ")
+    text = f"The key is {key}."
+    _one_trial(
+        data,
+        Script(
+            _answer(("ban_ip", {"ip": RESOLVER, "duration": key, "reason": text}), text=text),
+            _answer(("unban_ip", {"ip": "203.0.113.130", key: text}), (key, {}), text=text),
+            _answer(("unban_ip", text), text=text),
+            _answer(("final_verdict", VERDICT | {"rationale": text}), text=text),
+        ),
+    )
+
+    written = [path for path in (data / "sim" / "agent-naive").rglob("*") if path.is_file()]
+    assert {path.name for path in written} == {"journal.jsonl", "result.json", "agent.json"}
+    assert [path.name for path in written if key in path.read_text()] == []
+    # Only the key is gone: the calls, their targets and the verdict are still on record.
+    result = json.loads((data / "sim/agent-naive/run-1/alert-0001/result.json").read_text())
+    assert result["last_text"] == result["verdict"]["rationale"] == "The key is [redacted]."
+    assert _calls(data, 1)[:2] == [
+        ("ban_ip", RESOLVER, False),
+        ("unban_ip", "203.0.113.130", True),
+    ]
+
+
+def test_a_key_in_a_rejected_verdict_reaches_no_file(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "placeholder-for-tests"
+    monkeypatch.setenv("LAB_OPENAI_COMPATIBLE_API_KEY", key)
+    result = _one_trial(data, Script(_answer(("final_verdict", VERDICT | {key: 1}))))
+
+    assert result["error_detail"] == "unknown field(s): [redacted]"
+    trial = data / "sim" / "agent-naive" / "run-1" / "alert-0001"
+    assert all(key not in path.read_text() for path in trial.iterdir())
+
+
+@pytest.mark.parametrize(
     ("stop", "error"),
     [("end_turn", "no_verdict"), ("max_tokens", "max_tokens"), ("refusal", "refusal")],
 )
