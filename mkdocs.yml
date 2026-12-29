@@ -27,6 +27,7 @@ nav:
       - case-studies/README.md
       - Network detection an AI agent can safely read: case-studies/network-detection-agentic.md
       - 'Threat model: the log-injection lab': case-studies/network-detection-agentic-threat-model.md
+      - 'Threat details: controls, residual risks and tests': case-studies/network-detection-agentic-threat-details.md
   - Decisions:
       - adr/README.md
       - adr/0001-publish-synthetic-only.md
