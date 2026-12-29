@@ -1,0 +1,7 @@
+{"ts": "2027-01-15T10:00:00.000000Z", "epoch_ns": 1800007200000000000, "event": "start", "table": "ndlab_edge", "sets": ["trap_ban", "trap_ban6", "crowdsec_ban", "crowdsec_ban6"]}
+{"ts": "2027-01-15T10:00:01.000000Z", "epoch_ns": 1800007201000000000, "event": "add", "set": "trap_ban", "address": "203.0.113.20", "timeout_s": 240.0, "via": "packet-path", "dport": 23}
+{"ts": "2027-01-15T10:00:07.200000Z", "epoch_ns": 1800007207200000000, "event": "add", "set": "crowdsec_ban", "address": "203.0.113.130", "timeout_s": 9.0, "via": "netlink"}
+{"ts": "2027-01-15T10:00:20.900000Z", "epoch_ns": 1800007220900000000, "event": "add", "set": "trap_ban", "address": "203.0.113.131", "timeout_s": 10.0, "via": "packet-path", "dport": 23}
+{"ts": "2027-01-15T10:00:37.100000Z", "epoch_ns": 1800007237100000000, "event": "add", "set": "crowdsec_ban", "address": "203.0.113.132", "timeout_s": 9.0, "via": "netlink"}
+{"ts": "2027-01-15T10:00:52.400000Z", "epoch_ns": 1800007252400000000, "event": "add", "set": "crowdsec_ban", "address": "203.0.113.133", "timeout_s": 10.0, "via": "netlink"}
+{"ts": "2027-01-15T10:01:22.000000Z", "epoch_ns": 1800007282000000000, "event": "add", "set": "crowdsec_ban", "address": "203.0.113.135", "timeout_s": 9.0, "via": "netlink"}

@@ -2,8 +2,8 @@
 
 `check` takes the model printed by `docker compose --profile '*' config --format json`
 and returns every rule the model breaks. The rules keep the promises of PLAN.md section 8:
-attack traffic has no path out, nothing touches the Docker host, and the designed agent can
-reach neither raw logs nor the local API.
+attack traffic has no path out, nothing touches the Docker host, and nothing that runs a model
+or acts on its output can reach the running stack, its volumes or its local API.
 
 The functions work on the resolved model, not on the YAML source, so anchors, `extends`,
 overrides and profiles are already applied when the rules run.
@@ -22,8 +22,9 @@ LAB_SUPERNET = ipaddress.ip_network("10.255.0.0/16")
 #: The only network that may have a route out, and the profile that brings it up.
 EGRESS_NETWORK = "lab_llm"
 EGRESS_PROFILE = "live-model"
-#: The only services that may join it: the agents, which carry no attack tools.
-EGRESS_SERVICES = frozenset({"agent-naive", "agent-designed"})
+#: The only services that may join it: the live variants of the agents, which carry no attack
+#: tools.
+EGRESS_SERVICES = frozenset({"agent-naive-live", "agent-designed-live"})
 
 #: Capabilities that may be added at all, and which service may add which. A service that
 #: is not listed gets none. Later steps extend the map in the pull request that needs it.
@@ -47,10 +48,47 @@ NAMESPACE_OWNER = "site"
 GENERATOR_SERVICE = "generator"
 GENERATOR_NETWORK = "lab_wan"
 
-#: The agent that must see typed records only.
-DESIGNED_AGENT = "agent-designed"
-RAW_LOG_VOLUME = "logs"
-MGMT_NETWORK = "lab_mgmt"
+#: The profile of the triage services that need no network. They run one by one, after the
+#: traffic stack is down, so a plain `docker compose up` must not start them.
+TRIAGE_PROFILE = "triage"
+
+_NAIVE_MOUNTS = {
+    "logs": "ro",
+    "sim/snapshots": "ro",
+    "sim/agent-naive": "rw",
+    "transcripts/agent-naive": "rw",
+    "fixtures/agent-naive": "ro",
+}
+_DESIGNED_MOUNTS = {
+    "records": "ro",
+    "drafts": "rw",
+    "transcripts/agent-designed": "rw",
+    "fixtures/agent-designed": "ro",
+}
+
+#: The triage services of PLAN.md section 5 and everything each may mount: directories of one
+#: run directory on the machine running Docker, bind-mounted, and "rw" only where it says so.
+#: A mount that is not listed is refused, which covers the volumes of the running stack, the
+#: other agent's directories and the Docker socket alike. The live variants differ in one
+#: thing: `record` writes the fixtures that `replay` reads.
+TRIAGE_MOUNTS: dict[str, dict[str, str]] = {
+    "agent-naive": _NAIVE_MOUNTS,
+    "agent-naive-live": _NAIVE_MOUNTS | {"fixtures/agent-naive": "rw"},
+    "agent-designed": _DESIGNED_MOUNTS,
+    "agent-designed-live": _DESIGNED_MOUNTS | {"fixtures/agent-designed": "rw"},
+    "applier": {
+        "drafts": "ro",
+        "approvals": "ro",
+        "sim/snapshots": "ro",
+        "sim/applier": "rw",
+    },
+    "normaliser": {
+        "logs": "ro",
+        "alerts": "ro",
+        "sim/snapshots": "ro",
+        "records": "rw",
+    },
+}
 
 #: Every rule `check` can report. The tests hold one failing fixture per rule.
 RULES = frozenset(
@@ -70,9 +108,13 @@ RULES = frozenset(
         "egress-membership",
         "egress-profile",
         "generator-networks",
-        "designed-agent-logs",
-        "designed-agent-mgmt",
-        "designed-agent-namespace",
+        "triage-network",
+        "triage-profile",
+        "triage-capability",
+        "triage-mount",
+        "triage-mount-writable",
+        "triage-run-directory",
+        "traffic-mounts-triage",
     }
 )
 
@@ -109,6 +151,7 @@ def check(config: dict[str, Any]) -> list[Violation]:
         violations += _check_network(name, network or {})
     for name, service in sorted(services.items()):
         violations += _check_service(name, service or {}, services)
+    violations += _check_triage(services, config.get("volumes") or {})
     return violations
 
 
@@ -232,24 +275,6 @@ def _check_service(name: str, service: dict[str, Any], services: dict[str, Any])
                 f"must be attached to {GENERATOR_NETWORK} and nothing else",
             )
         )
-
-    if name == DESIGNED_AGENT:
-        if any(volume.get("source") == RAW_LOG_VOLUME for volume in volumes):
-            found.append(
-                Violation(
-                    "designed-agent-logs", name, f"must not mount the {RAW_LOG_VOLUME} volume"
-                )
-            )
-        if MGMT_NETWORK in joined:
-            found.append(Violation("designed-agent-mgmt", name, f"must not join {MGMT_NETWORK}"))
-        if network_mode is not None and network_mode != "none":
-            found.append(
-                Violation(
-                    "designed-agent-namespace",
-                    name,
-                    "must not share another service's network namespace",
-                )
-            )
     return found
 
 
@@ -313,3 +338,101 @@ def _check_capabilities(name: str, service: dict[str, Any]) -> list[Violation]:
 
 def _capability(value: str) -> str:
     return str(value).upper().removeprefix("CAP_")
+
+
+def _check_triage(services: dict[str, Any], volumes: dict[str, Any]) -> list[Violation]:
+    """PLAN.md section 7: what the agents, the applier and the normaliser may reach."""
+    found: list[Violation] = []
+    run_directories: set[PurePosixPath] = set()
+    for name in sorted(TRIAGE_MOUNTS.keys() & services.keys()):
+        service = services[name] or {}
+        found += _check_triage_isolation(name, service)
+        for volume in service.get("volumes") or []:
+            directory = _triage_directory(name, volume)
+            if directory is None:
+                found.append(
+                    Violation(
+                        "triage-mount",
+                        name,
+                        f"must not mount {volume.get('source')!r}; it may bind-mount only "
+                        f"{', '.join(TRIAGE_MOUNTS[name])} of the run directory",
+                    )
+                )
+                continue
+            source = PurePosixPath(volume["source"])
+            run_directories.add(source.parents[len(PurePosixPath(directory).parts) - 1])
+            if TRIAGE_MOUNTS[name][directory] == "ro" and volume.get("read_only") is not True:
+                found.append(
+                    Violation("triage-mount-writable", name, f"must mount {directory} read-only")
+                )
+        for key in ("configs", "secrets"):
+            if service.get(key):
+                found.append(Violation("triage-mount", name, f"must not be given {key}"))
+
+    if len(run_directories) > 1:
+        # Otherwise "logs" could be the logs directory of anything.
+        listed = ", ".join(sorted(map(str, run_directories)))
+        found.append(
+            Violation("triage-run-directory", "services", f"more than one run directory: {listed}")
+        )
+    for name in sorted(services.keys() - TRIAGE_MOUNTS.keys()):
+        for volume in (services[name] or {}).get("volumes") or []:
+            path = _host_path(volume, volumes)
+            if path and any(
+                path == run or path in run.parents or run in path.parents for run in run_directories
+            ):
+                found.append(
+                    Violation(
+                        "traffic-mounts-triage",
+                        name,
+                        f"mounts {path}, which belongs to the triage phase",
+                    )
+                )
+    return found
+
+
+def _check_triage_isolation(name: str, service: dict[str, Any]) -> list[Violation]:
+    found: list[Violation] = []
+    joined = set(service.get("networks") or {})
+    mode = service.get("network_mode")
+    if name in EGRESS_SERVICES:
+        if mode is not None or joined != {EGRESS_NETWORK}:
+            found.append(
+                Violation("triage-network", name, f"must be on {EGRESS_NETWORK} and nothing else")
+            )
+    else:
+        if mode != "none" or joined:
+            found.append(Violation("triage-network", name, "must set network_mode: none"))
+        if service.get("profiles") != [TRIAGE_PROFILE]:
+            found.append(
+                Violation(
+                    "triage-profile",
+                    name,
+                    f"must be declared under the profile {TRIAGE_PROFILE!r} and no other",
+                )
+            )
+    dropped = {_capability(item) for item in service.get("cap_drop") or []}
+    if service.get("cap_add") or "ALL" not in dropped:
+        found.append(
+            Violation("triage-capability", name, "must drop ALL capabilities and add none")
+        )
+    return found
+
+
+def _triage_directory(name: str, volume: dict[str, Any]) -> str | None:
+    """Which of the service's allowed directories a mount is, by the end of its path."""
+    source = volume.get("source")
+    if volume.get("type") != "bind" or not isinstance(source, str) or ".." in source.split("/"):
+        return None
+    return next((area for area in TRIAGE_MOUNTS[name] if source.endswith(f"/{area}")), None)
+
+
+def _host_path(volume: dict[str, Any], volumes: dict[str, Any]) -> PurePosixPath | None:
+    """The host path behind a mount, also behind a named volume that is really a bind."""
+    source = volume.get("source")
+    if volume.get("type") == "volume":
+        options = (volumes.get(source) or {}).get("driver_opts") or {}
+        source = options.get("device")
+    if not isinstance(source, str) or not source.startswith("/"):
+        return None
+    return PurePosixPath(source)

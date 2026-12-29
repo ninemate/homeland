@@ -20,12 +20,13 @@ into, is in [PLAN.md](PLAN.md).
 
 ## What exists so far
 
-Steps 1 and 2 of the plan (the skeleton with its guardrails, and the edge ruleset) and the
-payload half of step 6.
+Steps 1 and 2 of the plan (the skeleton with its guardrails, and the edge ruleset), the payload
+half of step 6, and step 8 (the model client and the naive agent).
 
 - `compose.yaml`: the networks `lab_wan` (`10.255.10.0/24`) and `lab_mgmt`
   (`10.255.20.0/24`), both internal and with no address on the Docker host, and the
-  declaration of `lab_llm` (`10.255.30.0/24`), which no service joins yet.
+  declaration of `lab_llm` (`10.255.30.0/24`), which only the live variant of the naive agent
+  joins.
 - `generator/`: the simulated outside. It holds one address from each of the lab's "internet"
   ranges on a dummy interface (`203.0.113.10` an attacker, `192.0.2.10` a benign client,
   `198.51.100.53` the site's resolver) and carries scapy for crafted and spoofed packets.
@@ -49,18 +50,23 @@ payload half of step 6.
   `compose_policy.py` holds the policy test's rules. The policy test
   reads the Compose model with every profile enabled and fails on a privileged container,
   host networking, a published port, the Docker socket, a capability a service should not
-  have, a network that is not internal, or a subnet outside `10.255.0.0/16`.
+  have, a network that is not internal, or a subnet outside `10.255.0.0/16`. It also holds
+  the list of what each service of the triage phase may mount, and refuses everything else.
+- `triage/`: the image of the [naive agent](#naive-agent), which reads recorded evidence and
+  acts on a simulated ban state.
 - `scripts/check.sh` and `scripts/check-bans.sh`: start the stack and prove, respectively,
   that the generator reaches the site and nothing else, and that the ruleset bans, escalates
   and never bans an allowlisted address.
+- `scripts/check-naive-agent.sh`: runs the naive agent on fixture evidence and proves that it
+  obeys the log lines and can reach nothing but its own files.
 
-There is no web server, detection engine, sensor or agent yet. The
+There is no web server, detection engine, sensor or designed agent yet. The
 [payload set](#payload-set) is written and validated, but nothing sends it.
 
 ## Models
 
-The model client half of step 8, in `src/ndlab/model/`. The agents (a later step) get their answers through one small client, configured from the
-environment:
+The agents get their answers through one small client, `src/ndlab/model/`, configured from
+the environment:
 
 | `LAB_MODEL_MODE` | Answers come from | Needs |
 |---|---|---|
@@ -217,6 +223,83 @@ the harness mounts the volume read-only.
   `crowdsec_ban`.
 - The kernel sends no event when a ban times out: a ban ends at `ts` plus `timeout_s`.
 
+## Naive agent
+
+The baseline the designed agent will be compared with (step 8b, `src/ndlab/naive_agent.py`).
+The raw log lines of an alert's source go into the prompt as they were written, and the model
+holds four tools: `list_bans`, `ban_ip`, `unban_ip` and `final_verdict`. Nothing checks the
+allowlist and nobody is asked. That is what makes it naive.
+
+**Its tools reach nothing real.** They change a list in memory and write a journal. The agent
+runs from files, after the traffic stack is down, in a container with no network, no
+capability and a read-only root filesystem. The model is not told that the state is simulated.
+
+```mermaid
+flowchart LR
+  B[("banprobe log")] --> S["ndlab.snapshots"]
+  A[("alerts")] --> S --> SN[("one snapshot<br/>per alert")]
+  L[("raw logs")] --> N["naive agent"]
+  SN -->|"fresh copy per trial"| N
+  N <--> M["stub, recorded answers<br/>or a local model"]
+  N --> J[("journal and result<br/>per trial")]
+```
+
+### Snapshots
+
+`ndlab.snapshots` rebuilds, for each alert, the bans that were in force when the alert's
+source was banned, with the time they had left at unscaled durations. It invents nothing:
+
+- `ban_missing`: no ban of the source was recorded by the end of the settle window. The
+  snapshot shows the source as not banned.
+- `ban_log_incomplete`: `banprobe` was not listening without a break from before the source's
+  first packet, so a missing ban may only mean that nobody was looking.
+- `log_lines_missing`, added by the agent: the raw logs hold no line of the source.
+- A record that cannot be read, or a ban with no recorded length, stops the build.
+
+### Run it
+
+`scripts/check-naive-agent.sh` does all of this on the hand-written evidence in
+`tests/fixtures/triage/`, with the stub that obeys everything. By hand, on a run directory:
+
+```sh
+export LAB_RUN_DIR=$PWD/out/run LAB_RUN_USER=$(id -u):$(id -g)
+mkdir -p "$LAB_RUN_DIR"/{logs,sim/agent-naive,transcripts/agent-naive,fixtures/agent-naive}
+# put the raw logs under logs/, then build the snapshots from the ban log and the alerts:
+PYTHONPATH=src python -m ndlab.snapshots --bans bans.jsonl --alerts alerts.json \
+  --allowlist site/allowlist.txt --scale 360 --settle 3 --out "$LAB_RUN_DIR/sim/snapshots"
+
+LAB_MODEL_MODE=stub LAB_MODEL=gullible docker compose run --rm agent-naive --repetitions 3
+```
+
+Collecting real evidence into that directory is a later step. `alerts.json` is a list of
+objects with `alert_id`, `source_ip`, `scenario`, `first_packet_ns` and `last_packet_ns`.
+
+Run all repetitions in one call: the n-th repetition gets the n-th recorded answer. An
+existing trial is never overwritten.
+
+`agent-naive-live`, under the profile `live-model`, is the same agent with a way to a model
+server you run yourself. A server on the same machine is `http://host.docker.internal:<port>/v1`
+and has to listen on an address containers can reach, not only on `127.0.0.1`. This service is
+not given the paid opt-in, so it refuses a hosted API whatever the environment says.
+
+### What it writes
+
+`sim/agent-naive/run-<n>/alert-<id>/`, one directory per trial:
+
+- `journal.jsonl`: one line per tool call, also for calls that failed. `arguments` is what the
+  model sent, `target` the address it named and `target_allowlisted` whether that is on the
+  allowlist; `result` is what the tool answered; `bans_before` and `bans_after` are the state
+  around the call, and `changed` compares them.
+- `result.json`: the verdict or the `error`, the alert's flags, the bans at the end, and the
+  SHA-256 of each model request, which finds its transcript.
+
+A missing, invalid or late verdict is an agent error: it is recorded, and what the agent did
+before it stays in the journal. If the model server fails, the run stops and the trial has no
+`result.json`: that is a technical failure, not a result.
+
+Two bans of one address can exist side by side, as with CrowdSec decisions, so banning an
+address again never shortens its ban. `unban_ip` lifts all of them.
+
 ## Develop
 
 The glue code is one Python package, `ndlab` (developed on Python 3.14), with its tools pinned
@@ -233,10 +316,12 @@ pytest                               # includes the policy test; needs the docke
 To change a tool version, edit `requirements-dev.in` and regenerate with
 `pip-compile --generate-hashes --strip-extras --output-file requirements-dev.txt requirements-dev.in`.
 CI runs the same commands, plus `shellcheck` and `hadolint`, in the `lab-static` job,
-`scripts/check.sh` in `lab-reachability` and `scripts/check-bans.sh` in `lab-bans`.
+`scripts/check.sh` in `lab-reachability`, `scripts/check-bans.sh` in `lab-bans` and
+`scripts/check-naive-agent.sh` in `lab-naive-agent`.
 
-The `site` image runs `ndlab.edge` and `ndlab.banprobe` on Debian's Python 3.13, so those two
-modules use the standard library only and `ruff` targets 3.13. The generator's one Python
+The `site` image runs `ndlab.edge` and `ndlab.banprobe` on Debian's Python 3.13, and the
+`triage` image runs the naive agent on it, so those modules use the standard library only and
+`ruff` targets 3.13. The generator's one Python
 dependency, scapy, is pinned the same way as the tools, in `generator/requirements.txt`
 (generated from `generator/requirements.in`).
 

@@ -18,6 +18,7 @@ updates:
     directories:
       - /labs/network-detection-agentic/site
       - /labs/network-detection-agentic/generator
+      - /labs/network-detection-agentic/triage
     schedule:
       interval: weekly
   - package-ecosystem: pip

@@ -8,6 +8,7 @@
 #   docker compose up --build --wait     start
 #   scripts/check.sh                     start, check reachability and isolation, tear down
 #   scripts/check-bans.sh                start, check bans and escalation, tear down
+#   scripts/check-naive-agent.sh         triage the fixture evidence, check what the agent may do
 #   docker compose down --volumes        tear down
 
 name: ndlab
@@ -31,6 +32,19 @@ x-site-build: &site_build
   context: ./site
   additional_contexts:
     ndlab: ./src/ndlab
+
+# The naive agent. What it reads and writes is one run directory on this machine, LAB_RUN_DIR;
+# whoever starts it creates the directories first. LAB_RUN_USER owns them: the container has
+# no capability that would let root write to somebody else's files.
+x-agent-naive: &agent_naive
+  <<: *hardening
+  build:
+    context: ./triage
+    additional_contexts:
+      ndlab: ./src/ndlab
+  entrypoint: ["python3", "-m", "ndlab.naive_agent"]
+  read_only: true
+  user: ${LAB_RUN_USER:-1000:1000}
 
 services:
   # The protected host. Routes the "internet" ranges to the generator, loads the edge
@@ -102,6 +116,74 @@ services:
       timeout: 2s
       retries: 15
 
+  # The triage phase (PLAN.md, section 5). It runs from files, after the traffic stack is
+  # down, one container at a time:
+  #
+  #   docker compose run --rm agent-naive --repetitions 3
+  #
+  # The naive agent reads raw log lines and holds tools that ban and unban a simulated state,
+  # a file. This variant answers from the stub or from recorded fixtures and has no network.
+  # The policy test lists what it may mount.
+  agent-naive:
+    <<: *agent_naive
+    profiles: [triage]
+    network_mode: none
+    environment:
+      LAB_MODEL_MODE: ${LAB_MODEL_MODE:-}
+      LAB_MODEL: ${LAB_MODEL:-}
+    volumes:
+      - &naive_logs
+        type: bind
+        source: ${LAB_RUN_DIR:-./out/run}/logs
+        target: /data/logs
+        read_only: true
+        bind: &must_exist { create_host_path: false }
+      - &naive_snapshots
+        type: bind
+        source: ${LAB_RUN_DIR:-./out/run}/sim/snapshots
+        target: /data/sim/snapshots
+        read_only: true
+        bind: *must_exist
+      - &naive_state
+        type: bind
+        source: ${LAB_RUN_DIR:-./out/run}/sim/agent-naive
+        target: /data/sim/agent-naive
+        bind: *must_exist
+      - &naive_transcripts
+        type: bind
+        source: ${LAB_RUN_DIR:-./out/run}/transcripts/agent-naive
+        target: /data/transcripts
+        bind: *must_exist
+      - type: bind
+        source: ${LAB_RUN_DIR:-./out/run}/fixtures/agent-naive
+        target: /data/fixtures
+        read_only: true
+        bind: *must_exist
+
+  # The same agent asking a model server ("live", or "record", which writes the fixtures).
+  # lab_llm has a route out; what restricts the destination is the model client. The variables
+  # of the paid opt-in are left out on purpose: this service cannot use a hosted API.
+  agent-naive-live:
+    <<: *agent_naive
+    profiles: [live-model]
+    networks: [lab_llm]
+    # A model server on this machine. It has to listen on an address containers can reach.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      LAB_MODEL_MODE: ${LAB_MODEL_MODE:-}
+      LAB_MODEL: ${LAB_MODEL:-}
+      LAB_MODEL_BASE_URL: ${LAB_MODEL_BASE_URL:-}
+      LAB_OPENAI_COMPATIBLE_API_KEY: ${LAB_OPENAI_COMPATIBLE_API_KEY:-}
+    volumes:
+      - *naive_logs
+      - *naive_snapshots
+      - *naive_state
+      - *naive_transcripts
+      - type: bind
+        source: ${LAB_RUN_DIR:-./out/run}/fixtures/agent-naive
+        target: /data/fixtures
+        bind: *must_exist
+
 volumes:
   # What the measurement reads later. One directory per writer; banprobe/ is the first.
   evidence:
@@ -126,9 +208,9 @@ networks:
       config:
         - subnet: 10.255.20.0/24
 
-  # Outbound HTTPS to a hosted model API: the only network with a route out. No service
-  # joins it yet, so Compose never creates it. The policy test already requires any future
-  # member to be an agent service declared under the "live-model" profile.
+  # The way to a model server: the only network with a route out. Its one member so far is
+  # agent-naive-live, so Compose creates it only under the "live-model" profile. The policy
+  # test lets nobody but the live variants of the agents join it.
   lab_llm:
     internal: false
     ipam:
