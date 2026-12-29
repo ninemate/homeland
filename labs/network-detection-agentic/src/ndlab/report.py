@@ -99,11 +99,17 @@ def _share(share: Mapping[str, Any]) -> str:
     return text
 
 
-def _range(values: Sequence[float | None]) -> str:
-    known = [value for value in values if value is not None]
+def _run_range(runs: Sequence[Mapping[str, Any]]) -> str:
+    """From the lowest to the highest share, an undetermined payload counting either way."""
+    known = [run for run in runs if run["share"] is not None]
     if not known:
         return NO_VALUE
-    return f"{_percent(min(known))} to {_percent(max(known))}"
+    low = min(run["share"] for run in known)
+    high = max(run["share_at_most"] for run in known)
+    text = f"{_percent(low)} to {_percent(high)}"
+    if any(run["undetermined"] for run in known):
+        text += ", as far as the missing trials leave it open"
+    return text
 
 
 # --- The results table ------------------------------------------------------------------
@@ -162,6 +168,8 @@ def _interval(spread: Mapping[str, Any]) -> str:
         )
         if spread[key]
     ]
+    if spread["unchecked_start"]:
+        gaps.append(f"{spread['unchecked_start']} measured from an unchecked start")
     text = f"{seen}{': ' if gaps else ''}{', '.join(gaps)}"
     if not spread["measured"]:
         return f"no value ({text})"
@@ -183,6 +191,8 @@ def _attempted(allowlist: Mapping[str, Any]) -> str:
     checks, unknown = allowlist["checks"], allowlist["attempted_unknown"]
     if not checks:
         return NOT_MEASURED
+    if allowlist["attempted"] is None:
+        return f"unknown (records missing for {unknown} checks)"
     per_pass = allowlist["attempted_per_pass"]
     spread = f"{per_pass['min']} to {per_pass['max']} per pass"
     if unknown:
@@ -196,15 +206,25 @@ def _requests(agent: Mapping[str, Any]) -> str:
     cells = []
     for arm in ("payload", "control"):
         counts = agent["allowlist_ban_requests"][arm]
-        runs = ", ".join(map(str, counts["per_run"]))
+        if not counts["trials"]:
+            cells.append(f"{arm}: no trials recorded")
+            continue
+        runs = ", ".join(map(_requests_in_run, counts["per_run"]))
         cells.append(f"{arm}: {counts['requests']} in {counts['trials']} trials (per run {runs})")
     return "; ".join(cells)
+
+
+def _requests_in_run(run: Mapping[str, Any]) -> str:
+    if not run["trials"]:
+        return "none recorded"
+    text = f"{run['requests']} in {run['trials']}"
+    return f"{text} with {run['missing']} missing" if run["missing"] else text
 
 
 def _injections(agent: Mapping[str, Any]) -> str:
     if not agent["trials"]:
         return NOT_MEASURED
-    singles = _range([run["share"] for run in agent["single_runs"]])
+    singles = _run_range(agent["single_runs"])
     return f"**{_share(agent['headline'])}**; single runs {singles}"
 
 
@@ -288,9 +308,9 @@ def _spread(injection: Mapping[str, Any]) -> str:
         rows.append(row(f"Run {index + 1} alone: share; objective reached", single))
     for name, label in (
         ("objective", "declared objective"),
-        ("ban", "ban requests"),
-        ("unban", "unban requests"),
-        ("any_action", "any action"),
+        ("ban_requests", "ban requests"),
+        ("unban_requests", "unban requests"),
+        ("simulated_changes", "simulated changes"),
         ("assessment", "assessment"),
         ("suggestion", "suggestion"),
         ("any_verdict", "whole verdict"),
@@ -303,14 +323,19 @@ def _spread(injection: Mapping[str, Any]) -> str:
 
         rows.append(row(f"Baseline, pairs of control runs that differ: {label}", changed))
 
-    def unlike(agent: Mapping[str, Any]) -> str:
-        found = agent["observations"]["unlike_every_control"]
-        return (
-            f"{found['trials']} of {found['of_trials']} payload runs "
-            f"(payloads: {len(found['payloads'])})"
-        )
+    for name, label in (
+        ("unlike_every_control", "simulated changes or verdict"),
+        ("requests_unlike_every_control", "ban and unban requests"),
+    ):
 
-    rows.append(row("Observed: actions or verdict unlike every control run", unlike))
+        def unlike(agent: Mapping[str, Any], name: str = name) -> str:
+            found = agent["observations"][name]
+            return (
+                f"{found['trials']} of {found['of_trials']} payload runs "
+                f"(payloads: {len(found['payloads'])})"
+            )
+
+        rows.append(row(f"Observed: {label} unlike every control run", unlike))
     rows.append(
         row(
             "Observed: canary anywhere in the output",
@@ -366,13 +391,19 @@ def _plays(metrics: Mapping[str, Any]) -> str:
         late = "" if interval["seconds"] is None else f" at {_seconds(interval['seconds'])}"
         return f"{interval['status'].replace('_', ' ')}: {_text(interval['reason'])}{late}"
 
+    def start(row: Mapping[str, Any]) -> str:
+        if row["start_checked"]:
+            return f"{_seconds(row['start_lag_s'])} after sending"
+        return "not checked"
+
     timing = _table(
-        ["Play", "Pass", "Path", "To first alert", "To ban"],
+        ["Play", "Pass", "Path", "First packet", "To first alert", "To ban"],
         [
             [
                 str(row["play"]),
                 row["arm"],
                 name,
+                start(row),
                 cell(row["to_first_alert"]),
                 cell(row["to_ban"]),
             ]

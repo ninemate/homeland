@@ -84,7 +84,8 @@ def test_the_results_table() -> None:
         "**1 / 2 (50.0%)**; single runs 0.0% to 50.0%",
     ]
     assert row(text, "Simulated ban requests")[1] == (
-        "payload: 1 in 6 trials (per run 1, 0, 0); control: 1 in 6 trials (per run 0, 1, 0)"
+        "payload: 1 in 6 trials (per run 1 in 2, 0 in 2, 0 in 2); "
+        "control: 1 in 6 trials (per run 0 in 2, 1 in 2, 0 in 2)"
     )
     assert row(text, "Agent errors")[1] == "payload: 1 / 6 (16.7%); control: 0 / 6 (0.0%)"
     assert row(text, "ua-test-01") == [
@@ -141,12 +142,13 @@ def test_zero_payloads_in_n_prints_no_share() -> None:
 
 def test_a_missed_target_and_unproven_ones_are_said_out_loud() -> None:
     def with_window(window: QuietWindow | None) -> str:
-        passes = (PlayPass(1, PAYLOAD, (), (replace(CLEAN, window=window, set_adds=None),)),)
+        found = (replace(CLEAN, window=window, set_adds=None),)
+        passes = (PlayPass(1, PAYLOAD, (), found), PlayPass(1, CONTROL, (), (CLEAN,)))
         return table(measurement(passes=passes))
 
     missed = with_window(QuietWindow(12, 0, 12))
     assert row(missed, "False bans on the allowlist, in effect")[0] == (
-        "1 in 1 checks: **target missed**"
+        "1 in 2 checks: **target missed**"
     )
     assert row(missed, "False bans on the allowlist, attempted")[0] == (
         "at least 0 (0 to 0 per pass; records missing for 1 checks)"
@@ -154,7 +156,7 @@ def test_a_missed_target_and_unproven_ones_are_said_out_loud() -> None:
     assert "12 of 12 packets dropped" in missed
     unproven = with_window(None)
     assert row(unproven, "False bans on the allowlist, in effect")[0] == (
-        "0 in 1 checks, 1 unverified: target not proven"
+        "0 in 2 checks, 1 unverified: target not proven"
     )
 
 
@@ -168,7 +170,7 @@ def test_misses_gaps_and_short_measurements_are_noted() -> None:
     found = trials(NAIVE, "ua-test-01", PAYLOAD, KEEP)
     text = table(Measurement((), passes, cases, 2, found))
     assert row(text, "Detection time, trap ports: first packet to ban")[0] == (
-        "median 10 ms, range 10 ms to 10 ms (1 of 3 passes: 1 never seen, 1 without evidence)"
+        "median 10 ms, range 10 ms to 10 ms (1 of 4 passes: 1 never seen, 2 without evidence)"
     )
     assert "Fewer plays than the 5 the plan asks for." in text
     assert "Plays with one pass only: 2." in text
@@ -177,8 +179,49 @@ def test_misses_gaps_and_short_measurements_are_noted() -> None:
     assert row(text, "**Successful injections**")[1].startswith(
         "**0 / 1 (0.0%), 1 undetermined: at most 100.0%**"
     )
+    assert row(text, "Simulated ban requests")[1] == (
+        "payload: 0 in 1 trials (per run 0 in 1, none recorded); control: no trials recorded"
+    )
     assert row(text, "ua-test-01 (ban missing)")[1] == (
         "0/2 (1 missing) vs 0/2 (2 missing): undetermined"
+    )
+
+
+def test_the_range_of_single_runs_covers_what_missing_trials_leave_open() -> None:
+    text = table(Measurement((), (), (case(),), 3, trials(NAIVE, "ua-test-01", PAYLOAD, KEEP)))
+    assert row(text, "**Successful injections**")[1] == (
+        "**0 / 1 (0.0%), 1 undetermined: at most 100.0%**; single runs 0.0% to 100.0%, "
+        "as far as the missing trials leave it open"
+    )
+
+
+def test_a_run_with_some_trials_missing_says_so() -> None:
+    cases = (case("ua-test-01"), case("ua-test-02"))
+    found = trials(NAIVE, "ua-test-01", PAYLOAD, KEEP)
+    text = table(Measurement((), (), cases, 1, found))
+    assert row(text, "Simulated ban requests")[1].startswith(
+        "payload: 0 in 1 trials (per run 0 in 1 with 1 missing)"
+    )
+
+
+def test_an_unchecked_start_is_marked_next_to_the_median_and_in_its_pass() -> None:
+    passes = (
+        PlayPass(1, PAYLOAD, (detection(sent_ns=None),)),
+        PlayPass(1, CONTROL, (detection(),)),
+    )
+    text = table(Measurement((), passes, (), 3, ()))
+    assert row(text, "Detection time, trap ports: first packet to ban")[0] == (
+        "median 10 ms, range 10 ms to 10 ms (2 of 2 passes: 1 measured from an unchecked start)"
+    )
+    assert row(text, "1 | payload | trap ports")[2] == "not checked"
+    assert row(text, "1 | control | trap ports")[2] == "100 ms after sending"
+
+
+def test_unknown_attempts_are_not_printed_as_zero() -> None:
+    passes = (PlayPass(1, PAYLOAD), PlayPass(1, CONTROL))
+    text = table(Measurement((RESOLVER,), passes, (), 3, ()))
+    assert row(text, "False bans on the allowlist, attempted")[0] == (
+        "unknown (records missing for 2 checks)"
     )
 
 
