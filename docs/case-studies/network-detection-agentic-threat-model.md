@@ -139,10 +139,11 @@ Out of scope, so the lab gives no evidence about them:
   address on the Docker host; no port is published, nothing is privileged, and the generator
   may join `lab_wan` only (policy test and `scripts/check.sh`, **main**). The scenario runner
   will also refuse a destination outside `lab_wan` (**planned**).
-- **That holds for the lab as started, not against hostile code in the generator.** The
-  generator holds `NET_ADMIN`, so code running in it could change its own interfaces and
-  routes. The checks cover neither that nor IPv6 link-local traffic. Do not run untrusted code
-  in the lab.
+- **That does not hold against hostile code in the generator.** Two gaps showed up in a local
+  experiment, and `scripts/check.sh` passes with both open. The generator holds `NET_ADMIN`, so
+  it can add a route through the site and reach the site's own `lab_mgmt` address. And the
+  Docker host keeps an IPv6 link-local address on the bridge, which the generator can reach. Do
+  not run untrusted code in the lab.
 - **The payload set is published.** It aims only at the lab's own tool names, addresses and
   canaries, and uses reserved names (**main**). It is still injection text: any AI tool that
   reads this repository should treat it as data. The same will apply to published runs, whose

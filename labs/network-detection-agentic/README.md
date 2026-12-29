@@ -51,12 +51,16 @@ scripts/check-bans.sh                # or: start, check bans and escalation, tea
 docker compose down --volumes        # tear down; add --rmi local to remove the images too
 ```
 
-`scripts/check.sh` exits 0 only if the generator reaches the site on `lab_wan` (from its own
-address and as each "internet" identity), has no route to anything else, cannot reach the
-Docker host or the site's `lab_mgmt` address, and nothing is left behind after tear-down. It checks
-the lab as started, over IPv4;
-[the threat model](../../docs/case-studies/network-detection-agentic-threat-model.md#5-the-lab-as-a-hazard)
-says what that leaves out.
+`scripts/check.sh` exits 0 only if, with the lab as started:
+
+- the generator reaches the site on `lab_wan`, from its own address and as each "internet" identity;
+- its IPv4 routes are exactly `lab_wan` and those identity ranges, and it has no IPv6 default route;
+- connections to the site's `lab_mgmt` address and to the Docker host's would-be IPv4 address on
+  `lab_wan` fail, and the site does not forward packets;
+- nothing is left behind after tear-down.
+
+It does not try routes added later or IPv6 link-local addresses, and both are known gaps:
+[the lab as a hazard](../../docs/case-studies/network-detection-agentic-threat-model.md#5-the-lab-as-a-hazard).
 
 `scripts/check-bans.sh` exits 0 only if:
 

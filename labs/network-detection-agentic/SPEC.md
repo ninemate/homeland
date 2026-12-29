@@ -480,7 +480,7 @@ checksum-verified. No job needs a secret for the lab, and no model is ever calle
 |---|---|---|
 | `lab-changes` | on `main` | compares the pull request with its base, so the lab jobs run only when the lab or the workflow changed |
 | `lab-static` | on `main` | `ruff`, `pytest` (policy test and unit tests, with `stub` and `replay` models), `docker compose config`, `shellcheck`, `hadolint` |
-| `lab-reachability` | on `main` | `scripts/check.sh`: the generator reaches the site and nothing else |
+| `lab-reachability` | on `main` | `scripts/check.sh`: the generator reaches the site, and has no other route as started |
 | `lab-bans` | on `main` | `scripts/check-bans.sh`: ban, escalation, the allowlist and a full set, at scale 1800 |
 | `lab-sensors` | planned (step 5) | Zeek and Suricata from their pinned images, offline on the generator's pcaps; asserts the expected log entries and alerts |
 | `lab-smoke` | planned (step 11) | starts the stack, plays a short scenario, asserts a ban, an escalation and that the allowlisted spoofed source is never dropped; then runs the triage in `replay` mode over committed evidence and checks the table |
