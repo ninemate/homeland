@@ -130,6 +130,7 @@ class OpenAICompatibleClient(ModelClient):
         self.model = model
         self.url = base_url.rstrip("/") + "/chat/completions"
         self._api_key = api_key
+        self.redactor = Redactor([api_key])
         self._transport = transport
 
     def request_body(self, request: ModelRequest) -> dict[str, Any]:
@@ -168,7 +169,7 @@ class OpenAICompatibleClient(ModelClient):
             raise ModelError(f"model server call failed: {reason}") from None
         text = answer.decode("utf-8", errors="replace")
         # An error answer may echo the key, and the caller may log the exception.
-        redact = Redactor([self._api_key]).text
+        redact = self.redactor.text
         if status != 200:
             raise ModelError(f"model server answered {status}", status=status, body=redact(text))
         try:

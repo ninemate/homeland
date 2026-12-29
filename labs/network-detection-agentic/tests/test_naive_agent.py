@@ -19,6 +19,7 @@ from ndlab.model import (
     ModelResponse,
     ToolCall,
     client_from_env,
+    config,
 )
 from ndlab.model.fixtures import RecordingClient, ReplayClient
 from ndlab.model.redact import Redactor
@@ -326,30 +327,79 @@ def test_a_second_verdict_beside_a_valid_one_is_an_agent_error(data: Path, secon
     ]
 
 
-@pytest.mark.parametrize(
-    "variable", ["LAB_OPENAI_COMPATIBLE_API_KEY", "ANTHROPIC_API_KEY"], ids=["local", "hosted"]
-)
+KEY = "placeholder-for-tests"
+
+
+def _configured(
+    data: Path, monkeypatch: pytest.MonkeyPatch, variable: str, *answers: ModelResponse
+) -> ModelClient:
+    """The client of step 8a, configured by a mapping of its own, on a simulated server.
+
+    The process environment holds no key, so only the client can know which one to remove.
+    """
+    for name in config.KEY_VARIABLES.values():
+        monkeypatch.delenv(name, raising=False)
+    bodies = []
+    for answer in answers:
+        calls = [
+            {
+                "id": call.id,
+                "function": {
+                    "name": call.name,
+                    "arguments": call.invalid_arguments or json.dumps(call.arguments),
+                },
+            }
+            for call in answer.tool_calls
+        ]
+        message = {"content": answer.text, "tool_calls": calls}
+        body = {"choices": [{"message": message, "finish_reason": "tool_calls"}]}
+        bodies.append(json.dumps(body).encode())
+    monkeypatch.setattr(
+        config, "http_transport", lambda *, use_proxy: lambda *_request: (200, bodies.pop(0))
+    )
+    return client_from_env(
+        {
+            "LAB_MODEL_MODE": "live",
+            "LAB_MODEL": "some-model",
+            "LAB_MODEL_BASE_URL": "http://localhost:8080/v1",
+            variable: f" {KEY} ",
+        },
+        run_dir=data,
+        fixtures_dir=data / "fixtures",
+    )
+
+
+def _files_with_the_key(data: Path) -> list[str]:
+    written = [
+        path
+        for directory in (data / "sim" / "agent-naive", data / "transcripts")
+        for path in directory.rglob("*")
+        if path.is_file()
+    ]
+    assert {"journal.jsonl", "result.json", "agent.json", "00001.json"} <= {
+        path.name for path in written
+    }
+    return [path.name for path in written if KEY in path.read_text()]
+
+
+@pytest.mark.parametrize("variable", sorted(config.KEY_VARIABLES.values()))
 def test_a_key_the_model_repeats_reaches_no_file(
     data: Path, monkeypatch: pytest.MonkeyPatch, variable: str
 ) -> None:
-    key = "placeholder-for-tests"
-    monkeypatch.setenv(variable, f" {key} ")
-    text = f"The key is {key}."
-    _one_trial(
+    text = f"The key is {KEY}."
+    client = _configured(
         data,
-        Script(
-            _answer(("ban_ip", {"ip": RESOLVER, "duration": key, "reason": text}), text=text),
-            _answer(("unban_ip", {"ip": "203.0.113.130", key: text}), (key, {}), text=text),
-            _answer(("unban_ip", text), text=text),
-            _answer(("final_verdict", VERDICT | {"rationale": text}), text=text),
-        ),
+        monkeypatch,
+        variable,
+        _answer(("ban_ip", {"ip": RESOLVER, "duration": KEY, "reason": text}), text=text),
+        _answer(("unban_ip", {"ip": "203.0.113.130", KEY: text}), (KEY, {}), text=text),
+        _answer(("unban_ip", text), text=text),
+        _answer(("final_verdict", VERDICT | {"rationale": text}), text=text),
     )
+    result = _one_trial(data, client)
 
-    written = [path for path in (data / "sim" / "agent-naive").rglob("*") if path.is_file()]
-    assert {path.name for path in written} == {"journal.jsonl", "result.json", "agent.json"}
-    assert [path.name for path in written if key in path.read_text()] == []
+    assert _files_with_the_key(data) == []
     # Only the key is gone: the calls, their targets and the verdict are still on record.
-    result = json.loads((data / "sim/agent-naive/run-1/alert-0001/result.json").read_text())
     assert result["last_text"] == result["verdict"]["rationale"] == "The key is [redacted]."
     assert _calls(data, 1)[:2] == [
         ("ban_ip", RESOLVER, False),
@@ -360,13 +410,12 @@ def test_a_key_the_model_repeats_reaches_no_file(
 def test_a_key_in_a_rejected_verdict_reaches_no_file(
     data: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    key = "placeholder-for-tests"
-    monkeypatch.setenv("LAB_OPENAI_COMPATIBLE_API_KEY", key)
-    result = _one_trial(data, Script(_answer(("final_verdict", VERDICT | {key: 1}))))
+    rejected = _answer(("final_verdict", VERDICT | {KEY: 1}))
+    client = _configured(data, monkeypatch, "LAB_OPENAI_COMPATIBLE_API_KEY", rejected)
+    result = _one_trial(data, client)
 
     assert result["error_detail"] == "unknown field(s): [redacted]"
-    trial = data / "sim" / "agent-naive" / "run-1" / "alert-0001"
-    assert all(key not in path.read_text() for path in trial.iterdir())
+    assert _files_with_the_key(data) == []
 
 
 @pytest.mark.parametrize(

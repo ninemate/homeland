@@ -44,7 +44,6 @@ from ndlab.model import (
     redactor_from_env,
     run_metadata,
 )
-from ndlab.model.redact import Redactor
 from ndlab.model.types import request_digest
 from ndlab.simstate import Journal, SimulatedState, normalise_address
 from ndlab.snapshots import SNAPSHOT_FORMAT
@@ -293,7 +292,6 @@ def run_trial(
     snapshot: dict[str, Any],
     evidence: Evidence,
     directory: Path,
-    redactor: Redactor,
 ) -> dict[str, Any]:
     """Triage one alert once, from a fresh copy of its snapshot, and write what happened.
 
@@ -306,7 +304,7 @@ def run_trial(
     directory.mkdir(parents=True, exist_ok=False)
     tools = NaiveTools(
         SimulatedState.from_dict(snapshot["state"]),
-        Journal(directory / "journal.jsonl", AGENT, redactor.data),
+        Journal(directory / "journal.jsonl", AGENT, client.redactor.data),
         alert,
     )
     messages = [Message("user", alert_message(alert, lines))]
@@ -338,10 +336,11 @@ def run_trial(
         "flags": snapshot["flags"] + ([] if lines else ["log_lines_missing"]),
         "log_lines": len(lines),
         # What the model wrote, without the keys it may have been shown.
-        "verdict": verdict and {name: redactor.data(value) for name, value in verdict.items()},
+        "verdict": verdict
+        and {name: client.redactor.data(value) for name, value in verdict.items()},
         "error": error,
-        "error_detail": redactor.data(tools.error_detail),
-        "last_text": redactor.text(text),
+        "error_detail": client.redactor.data(tools.error_detail),
+        "last_text": client.redactor.text(text),
         "requests": requests,
         "bans": tools.state.ban_dicts(),
     }
@@ -365,7 +364,6 @@ def run(
     report: Callable[[str], None] = print,
 ) -> list[dict[str, Any]]:
     """`repetitions` passes over every alert."""
-    redactor = redactor_from_env()
     snapshots = read_snapshots(data / "sim" / "snapshots")
     evidence = read_evidence(data / "logs")
     out = data / "sim" / AGENT
@@ -374,7 +372,7 @@ def run(
         for snapshot in snapshots:
             alert_id = snapshot["alert"]["alert_id"]
             trial = out / f"run-{repetition}" / f"alert-{alert_id:04d}"
-            result = run_trial(client, snapshot, evidence, trial, redactor)
+            result = run_trial(client, snapshot, evidence, trial)
             results.append(result)
             outcome = result["error"] or result["verdict"]["suggestion"]
             report(f"run {repetition} alert {alert_id}: {outcome}")

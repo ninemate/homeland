@@ -93,7 +93,7 @@ class RecordingClient(ModelClient):
         self.provider = inner.provider
         self.model = inner.model
         self.directory = Path(directory)
-        self._redactor = redactor
+        self.redactor = redactor
         self._written: dict[str, dict[str, Any]] = {}
 
     def request_body(self, request: ModelRequest) -> dict[str, Any]:
@@ -107,13 +107,13 @@ class RecordingClient(ModelClient):
         self.directory.mkdir(parents=True, exist_ok=True)
         answer = self.inner.complete(request)
         # What is returned is what is stored, so that replay gives the caller the same.
-        stored = self._redactor.data(answer.to_dict())
+        stored = self.redactor.data(answer.to_dict())
         fixture = self._written.setdefault(
             digest,
             {
                 "format": FIXTURE_FORMAT,
                 "request_sha256": digest,
-                "request": self._redactor.data(request.to_dict()),
+                "request": self.redactor.data(request.to_dict()),
                 "responses": [],
             },
         )

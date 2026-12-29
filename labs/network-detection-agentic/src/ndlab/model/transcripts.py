@@ -29,7 +29,7 @@ class TranscriptClient(ModelClient):
         self.provider = inner.provider
         self.model = inner.model
         self.directory = Path(run_dir) / "transcripts"
-        self._redactor = redactor
+        self.redactor = redactor
 
     def request_body(self, request: ModelRequest) -> dict[str, Any]:
         return self.inner.request_body(request)
@@ -68,7 +68,7 @@ class TranscriptClient(ModelClient):
 
     def _write(self, entry: dict[str, Any]) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(self._redactor.data(entry), indent=1) + "\n"
+        text = json.dumps(self.redactor.data(entry), indent=1) + "\n"
         # Numbered in call order; "x" keeps two processes of one run from overwriting.
         for number in count(len(list(self.directory.glob("*.json"))) + 1):
             try:

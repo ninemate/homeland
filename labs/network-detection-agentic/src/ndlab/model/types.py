@@ -22,6 +22,8 @@ from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from ndlab.model.redact import Redactor
+
 #: Raised when an adapter changes what it sends or how it reads an answer.
 ADAPTER_VERSION = "1"
 
@@ -180,6 +182,9 @@ class ModelClient(ABC):
     provider: str
     #: The model ID agents put into their requests.
     model: str
+    #: Removes the keys this client was configured with. Whoever writes down an answer passes
+    #: it through here first: a model can repeat a key it was shown.
+    redactor: Redactor = Redactor()
 
     @abstractmethod
     def complete(self, request: ModelRequest) -> ModelResponse: ...
